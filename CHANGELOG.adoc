@@ -1,5 +1,11 @@
 = changelog
 
+== 2026-11-10
+
+=== Registry readme
+
+* Version 0.1.8 publishes a root `README.md` so code.dlang.org can show the listing.
+
 == 2026-09-16 - tgc UI stress harness
 
 * New headless example `examples/tgc-stress`: measures max `App.frame()` stall while a worker thread allocates under `tgc` (`Tgc_default` / `--DRT-gcopt=gc:tgc`).
