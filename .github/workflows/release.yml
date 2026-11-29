@@ -76,6 +76,7 @@ jobs:
         with:
           name: app-${{ matrix.triplet }}
           path: dist/${{ matrix.triplet }}/**
+          retention-days: 1
 
   pack:
     if: github.ref_type == 'tag'
