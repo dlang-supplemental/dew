@@ -23,8 +23,13 @@ struct App
     /// Logical layout viewport (DIPs).
     float width = 800;
     float height = 600;
-    /// Whole-UI content scale (GLFW content scale / Win32 DPI÷96). Default 1×.
+    /// Whole-UI DPI content scale (GLFW content scale / Win32 DPI÷96). Default 1×.
     ScaleFactor contentScale; // default 1x1
+    /// User-controlled zoom multiplier (Ctrl++ / Ctrl+- / Settings). Default 1×.
+    float userZoom = 1.0f;
+    enum float minZoom = 0.6f;
+    enum float maxZoom = 2.5f;
+    enum float zoomStep = 0.1f;
     /// Optional live probe; when non-null, `frame()` refreshes `contentScale`.
     ContentScaleSource scaleSource;
     RenderBackend backend;
@@ -36,6 +41,42 @@ struct App
     void setRoot(Widget w) @safe @nogc
     {
         root = w.id;
+    }
+
+    /// Combined scale (`contentScale * userZoom`) applied to the display list and logical viewport.
+    @property ScaleFactor effectiveScale() const @safe @nogc pure nothrow
+    {
+        const z = userZoom > 0 ? userZoom : 1.0f;
+        return ScaleFactor(contentScale.x * z, contentScale.y * z);
+    }
+
+    void setUserZoom(float z) @safe @nogc nothrow
+    {
+        if (z < minZoom)
+            z = minZoom;
+        if (z > maxZoom)
+            z = maxZoom;
+        userZoom = z;
+    }
+
+    void zoomIn() @safe @nogc nothrow
+    {
+        setUserZoom(userZoom + zoomStep);
+    }
+
+    void zoomOut() @safe @nogc nothrow
+    {
+        setUserZoom(userZoom - zoomStep);
+    }
+
+    void resetZoom() @safe @nogc nothrow
+    {
+        userZoom = 1.0f;
+    }
+
+    void setNavHandler(NavHandler h) @safe @nogc nothrow
+    {
+        pointers.onNavigate = h;
     }
 
     /// Set content scale explicitly (also clears `scaleSource` unless keepSource).
@@ -57,32 +98,22 @@ struct App
         return height;
     }
 
-    /// Physical framebuffer size derived from logical viewport × content scale.
+    /// Physical framebuffer size derived from logical viewport × effective scale.
     @property float physicalWidth() const @safe @nogc pure nothrow
     {
-        return contentScale.logicalToPhysicalX(width);
+        return effectiveScale.logicalToPhysicalX(width);
     }
 
     @property float physicalHeight() const @safe @nogc pure nothrow
     {
-        return contentScale.logicalToPhysicalY(height);
+        return effectiveScale.logicalToPhysicalY(height);
     }
 
     /**
      * Sync from a window host: framebuffer size + content scale.
      *
-     * Sets logical `width`/`height` to `framebuffer / scale` and resizes the
-     * backend to the physical framebuffer. Typical GLFW loop:
-     *
-     * ---
-     * float sx, sy;
-     * glfwGetWindowContentScale(win, &sx, &sy);
-     * int fbW, fbH;
-     * glfwGetFramebufferSize(win, &fbW, &fbH);
-     * app.syncFromFramebuffer(fbW, fbH, ScaleFactor(sx, sy));
-     * ---
-     *
-     * Or pass `contentScaleFromGlfw(win, cast(GlfwContentScaleFn)&glfwGetWindowContentScale)`.
+     * Sets logical `width`/`height` to `framebuffer / effectiveScale` and resizes
+     * the backend to the physical framebuffer.
      */
     void syncFromFramebuffer(float framebufferW, float framebufferH, ScaleFactor scale) @safe
     {
@@ -91,8 +122,9 @@ struct App
         if (scale.y <= 0)
             scale.y = 1;
         contentScale = scale;
-        width = scale.physicalToLogicalX(framebufferW);
-        height = scale.physicalToLogicalY(framebufferH);
+        const eff = effectiveScale;
+        width = eff.physicalToLogicalX(framebufferW);
+        height = eff.physicalToLogicalY(framebufferH);
         if (backend !is null)
             backend.resize(cast(uint) framebufferW, cast(uint) framebufferH);
     }
@@ -104,7 +136,7 @@ struct App
         layoutTree(ui.store, root, width, height);
         list.clear();
         paintTree(ui.store, root, list);
-        list.applyContentScale(contentScale);
+        list.applyContentScale(effectiveScale);
         if (backend !is null)
             backend.present(list, cast(uint) physicalWidth, cast(uint) physicalHeight);
     }

@@ -3,6 +3,8 @@ module dew.paint_pass;
 
 import dew.node;
 import dew.display_list;
+import dew.icon;
+import dew.layout : wrapTextLines;
 
 /// Emit draw commands for the subtree at `root`.
 void paintTree(ref NodeStore store, NodeId root, ref DisplayList list) @safe
@@ -15,6 +17,9 @@ void paintTree(ref NodeStore store, NodeId root, ref DisplayList list) @safe
 private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list) @safe
 {
     ref Node n = store[id];
+    const hasTransform = !n.transform.isIdentity();
+    if (hasTransform)
+        list.pushTransform(n.transform, n.x, n.y, n.w, n.h);
     const clip = n.clipContent || n.kind == NodeKind.ScrollView;
     if (clip)
         list.clipPush(n.x, n.y, n.w, n.h);
@@ -29,6 +34,14 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list) @sa
     case NodeKind.Custom:
         if (n.fillBackground)
             list.fillRect(n.x, n.y, n.w, n.h, n.bgColor);
+        break;
+    case NodeKind.Icon:
+        if (n.icon !is null)
+        {
+            IconPalette pal;
+            emitIcon(list, n.icon, n.x + n.padX, n.y + n.padY,
+                n.w - n.padX * 2, n.h - n.padY * 2, pal);
+        }
         break;
     case NodeKind.Canvas:
         list.fillRect(n.x, n.y, n.w, n.h,
@@ -50,14 +63,29 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list) @sa
             list.fillRect(n.x, n.y, n.w, n.h, ColorRgba.rgb(20, 26, 40));
         break;
     case NodeKind.Text:
-        list.textRun(n.x + n.padding, n.y + n.padding + n.fontSize,
-            n.fontSize, n.bold, n.text, ColorRgba.rgb(30, 30, 30));
+        if (n.wrap && n.w > 0)
+        {
+            auto lines = wrapTextLines(n.text, n.w - n.padX * 2, n.fontSize, n.bold, n.fontFamily);
+            const lineH = n.fontSize * (n.bold ? 1.4f : 1.3f);
+            float ly = n.y + n.padY + n.fontSize;
+            foreach (line; lines)
+            {
+                list.textRun(n.x + n.padX, ly, n.fontSize, n.bold, line,
+                    ColorRgba.rgb(30, 30, 30), n.fontFamily);
+                ly += lineH;
+            }
+        }
+        else
+        {
+            list.textRun(n.x + n.padX, n.y + n.padY + n.fontSize,
+                n.fontSize, n.bold, n.text, ColorRgba.rgb(30, 30, 30), n.fontFamily);
+        }
         break;
     case NodeKind.Button:
         list.fillRoundedRect(n.x, n.y, n.w, n.h, 6, ColorRgba.rgb(45, 110, 200));
         list.strokeRect(n.x, n.y, n.w, n.h, ColorRgba.rgb(30, 80, 160));
-        list.textRun(n.x + n.padding + 8, n.y + n.h * 0.5f + n.fontSize * 0.35f,
-            n.fontSize, true, n.text, ColorRgba.rgb(255, 255, 255));
+        list.textRun(n.x + n.padX + 8, n.y + n.h * 0.5f + n.fontSize * 0.35f,
+            n.fontSize, true, n.text, ColorRgba.rgb(255, 255, 255), n.fontFamily);
         break;
     case NodeKind.TextField:
         list.fillRect(n.x, n.y, n.w, n.h,
@@ -67,13 +95,13 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list) @sa
         auto col = n.text.length ? ColorRgba.rgb(20, 20, 24) : ColorRgba.rgb(140, 140, 150);
         if (n.password && n.text.length)
         {
-            list.fillRect(n.x + n.padding + 6, n.y + n.h * 0.45f,
-                min(n.w - n.padding * 2 - 12, n.text.length * n.fontSize * 0.4f),
+            list.fillRect(n.x + n.padX + 6, n.y + n.h * 0.45f,
+                min(n.w - n.padX * 2 - 12, n.text.length * n.fontSize * 0.4f),
                 n.fontSize * 0.2f, col);
         }
         else if (n.multiline)
         {
-            float ly = n.y + n.padding + n.fontSize;
+            float ly = n.y + n.padY + n.fontSize;
             size_t start = 0;
             foreach (i, ch; shown)
             {
@@ -83,24 +111,24 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list) @sa
                     auto line = shown[start .. end];
                     if (line.length && line[$ - 1] == '\r')
                         line = line[0 .. $ - 1];
-                    list.textRun(n.x + n.padding + 6, ly, n.fontSize, n.bold, line, col);
+                    list.textRun(n.x + n.padX + 6, ly, n.fontSize, n.bold, line, col, n.fontFamily);
                     ly += n.fontSize * 1.35f;
                     start = i + 1;
                 }
             }
             if (!shown.length)
-                list.textRun(n.x + n.padding + 6, n.y + n.padding + n.fontSize,
-                    n.fontSize, false, n.placeholder, ColorRgba.rgb(140, 140, 150));
+                list.textRun(n.x + n.padX + 6, n.y + n.padY + n.fontSize,
+                    n.fontSize, false, n.placeholder, ColorRgba.rgb(140, 140, 150), n.fontFamily);
         }
         else
         {
-            list.textRun(n.x + n.padding + 6, n.y + n.h * 0.5f + n.fontSize * 0.35f,
-                n.fontSize, n.bold, shown, col);
+            list.textRun(n.x + n.padX + 6, n.y + n.h * 0.5f + n.fontSize * 0.35f,
+                n.fontSize, n.bold, shown, col, n.fontFamily);
         }
         break;
     case NodeKind.CheckBox:
         const box = n.fontSize;
-        const bx = n.x + n.padding;
+        const bx = n.x + n.padX;
         const by = n.y + (n.h - box) * 0.5f;
         list.strokeRect(bx, by, box, box, ColorRgba.rgb(60, 60, 70));
         if (n.checked)
@@ -111,8 +139,8 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list) @sa
             list.pathLineTo(bx + box * 0.82f, by + box * 0.28f);
             list.pathStroke(2, ColorRgba.rgb(45, 110, 200));
         }
-        list.textRun(n.x + n.padding + box + 8, n.y + n.h * 0.5f + n.fontSize * 0.35f,
-            n.fontSize, false, n.text, ColorRgba.rgb(30, 30, 30));
+        list.textRun(n.x + n.padX + box + 8, n.y + n.h * 0.5f + n.fontSize * 0.35f,
+            n.fontSize, false, n.text, ColorRgba.rgb(30, 30, 30), n.fontFamily);
         break;
     }
 
@@ -121,6 +149,8 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list) @sa
 
     if (clip)
         list.clipPop();
+    if (hasTransform)
+        list.popTransform();
 }
 
 private float min(float a, float b) @safe @nogc pure nothrow

@@ -7,7 +7,17 @@ enum PointerButton : ubyte
     Right = 2,
     Middle = 4,
     Contact = 8,
+    Back = 16,
+    Forward = 32,
 }
+
+enum NavDirection : ubyte
+{
+    back,
+    forward,
+}
+
+alias NavHandler = bool delegate(NavDirection dir) @safe;
 
 enum PointerKind : ubyte
 {
@@ -143,6 +153,16 @@ PointerEvent mouseUp(float x, float y, PointerButton button = PointerButton.Left
     e.phase = PointerPhase.Up;
     e.pressed = false;
     return e;
+}
+
+PointerEvent mouseBack(float x, float y, bool pressed = false) @safe @nogc pure nothrow
+{
+    return pressed ? mouseDown(x, y, PointerButton.Back) : mouseUp(x, y, PointerButton.Back);
+}
+
+PointerEvent mouseForward(float x, float y, bool pressed = false) @safe @nogc pure nothrow
+{
+    return pressed ? mouseDown(x, y, PointerButton.Forward) : mouseUp(x, y, PointerButton.Forward);
 }
 
 KeyEvent keyDown(string key, bool shift = false) @safe pure nothrow

@@ -1,5 +1,16 @@
 = changelog
 
+== 2026-12-07
+
+=== Transforms, themed vector icons, layout fixes, inspection, screenshots & nav (0.1.10)
+
+* Added `Transform2D` (`dew.units`, `DisplayList.pushTransform`/`popTransform`, inverse hit-testing) and per-user zoom (`App.userZoom`, `App.effectiveScale`, `zoomIn`/`zoomOut`/`resetZoom`).
+* Added `dew.icon` (`NodeKind.Icon`, `IconGlyph`, `IconPalette`, `emitIcon`, plus standard chrome icons with a distinct gap-rayed `iconSun` and hollow `iconSettingsCog`).
+* Added `WindowChromeMode` (`native_` / `rimless`) and `HitTestRole` (`hitTestWindowRole`) for frameless custom-chrome windows.
+* Added `PointerButton.Back` / `Forward`, `NavDirection`, and `App.setNavHandler` for mouse Back/Forward and `Alt+Left`/`Alt+Right` navigation.
+* Added `paddingXY` / `paddingX` / `paddingY`, `fontFamily`, `wrap` word-wrapping, font-aware text measurement (`setTextMeasureWithFont`), and recursive auto-container sizing in `dew.layout`.
+* Added `dew.inspect` (`auditLayout`, `dumpTree`, `dumpTreeJson`, `paintInspectorOverlay`) and `dew.screenshot` (`encodeRgbaToPng`, `ScreenshotBackend` on `SoftwareBackend`).
+
 == 2026-12-06
 
 === CI macos-15

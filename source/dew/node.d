@@ -4,9 +4,11 @@ module dew.node;
 import dew.units;
 import dew.input;
 import dew.display_list : ColorRgba;
+import dew.icon : IconGlyph;
 
 public import dew.input : ClickHandler, PointerHandler, KeyHandler, TouchCapability, PointerEvent;
 public import dew.display_list : ColorRgba;
+public import dew.icon : IconGlyph;
 
 enum NodeKind : ubyte
 {
@@ -23,6 +25,8 @@ enum NodeKind : ubyte
     MeshView,
     /// Freeform surface for ink / diagram hosts (fills `bgColor`, optional grid).
     Canvas,
+    /// Themed multi-slot vector icon (`icon` + `iconSize`).
+    Icon,
     Custom,
 }
 
@@ -49,12 +53,36 @@ struct Node
     Length height = Length.auto_();
     float spacing = 0;
     float padding = 0;
+    /// Optional per-axis padding; negative means inherit `padding`.
+    float paddingX = -1;
+    float paddingY = -1;
     float flexGrow = 0;
     float fontSize = 14;
     bool bold;
+    /// Optional explicit font face (empty/null = host default UI font).
+    const(char)[] fontFamily;
+    /// Word-wrap `NodeKind.Text` within its laid-out width.
+    bool wrap;
     AlignItems alignItems = AlignItems.Start;
     JustifyContent justifyContent = JustifyContent.Start;
     FlexWrap flexWrap = FlexWrap.NoWrap;
+    Transform2D transform;
+    HitTestRole hitRole = HitTestRole.client;
+    /// Optional anchor identifier for deep-linking & UI inspection.
+    const(char)[] anchorId;
+
+    const(IconGlyph)* icon;
+    float iconSize = 16;
+
+    float padX() const @safe @nogc pure nothrow
+    {
+        return paddingX >= 0 ? paddingX : padding;
+    }
+
+    float padY() const @safe @nogc pure nothrow
+    {
+        return paddingY >= 0 ? paddingY : padding;
+    }
 
     /// Interned / owned text slice (may point into arena).
     const(char)[] text;

@@ -114,6 +114,34 @@ else
                     scene.fillCircle(cmd.x, cmd.y, cmd.param,
                         cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
                     break;
+                case DrawOp.StrokeCircle:
+                    {
+                        import std.math : cos, sin;
+
+                        enum segs = 24;
+                        scene.beginPath();
+                        foreach (i; 0 .. segs)
+                        {
+                            const a = i * 6.2831853f / segs;
+                            const px = cmd.x + cos(a) * cmd.w;
+                            const py = cmd.y + sin(a) * cmd.w;
+                            if (i == 0)
+                                scene.moveTo(px, py);
+                            else
+                                scene.lineTo(px, py);
+                        }
+                        scene.closePath();
+                        scene.strokePath(cmd.param > 0 ? cmd.param : 1,
+                            cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    }
+                    break;
+                case DrawOp.Line:
+                    scene.beginPath();
+                    scene.moveTo(cmd.x, cmd.y);
+                    scene.lineTo(cmd.w, cmd.h);
+                    scene.strokePath(cmd.param > 0 ? cmd.param : 1,
+                        cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    break;
                 case DrawOp.TextRun:
                     if (font.length && cmd.text.length)
                     {

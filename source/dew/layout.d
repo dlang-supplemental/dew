@@ -8,19 +8,97 @@ import std.math : isNaN;
 
 /// Optional host-provided text measure. Returns advance width in px.
 alias TextMeasureFn = float function(const(char)[] text, float fontSize, bool bold) @safe @nogc nothrow;
+/// Optional font-family-aware host text measure.
+alias TextMeasureFontFn = float function(const(char)[] text, float fontSize, bool bold, const(char)[] fontFamily) @safe @nogc nothrow;
 
 /// Default heuristic measure (monospace-ish). Replace via `setTextMeasure`.
 TextMeasureFn textMeasure = &defaultTextMeasure;
+TextMeasureFontFn textMeasureWithFont;
 
 void setTextMeasure(TextMeasureFn fn) @safe @nogc nothrow
 {
     textMeasure = fn is null ? &defaultTextMeasure : fn;
 }
 
+void setTextMeasureWithFont(TextMeasureFontFn fn) @safe @nogc nothrow
+{
+    textMeasureWithFont = fn;
+}
+
+float measureText(const(char)[] text, float fontSize, bool bold, const(char)[] fontFamily = null) @safe @nogc nothrow
+{
+    if (textMeasureWithFont !is null)
+        return textMeasureWithFont(text, fontSize, bold, fontFamily);
+    return textMeasure(text, fontSize, bold);
+}
+
 float defaultTextMeasure(const(char)[] text, float fontSize, bool bold) @safe @nogc pure nothrow
 {
     const factor = bold ? 0.62f : 0.55f;
     return text.length * fontSize * factor;
+}
+
+/// Word-wrap `text` into lines fitting `maxWidth` px using the active text measure.
+string[] wrapTextLines(const(char)[] text, float maxWidth, float fontSize, bool bold,
+    const(char)[] fontFamily = null) @safe
+{
+    import std.string : splitLines, strip;
+    import std.array : split;
+    import std.utf : stride;
+
+    if (!text.length)
+        return [""];
+    const limit = maxWidth > 20f ? maxWidth : 20f;
+    string[] lines;
+
+    void emitOverlong(string token, ref string cur)
+    {
+        size_t pos = 0;
+        string chunk;
+        while (pos < token.length)
+        {
+            const step = stride(token, pos);
+            const nextPos = pos + step <= token.length ? pos + step : token.length;
+            const piece = token[pos .. nextPos];
+            const cand = chunk ~ piece;
+            if (chunk.length && measureText(cand, fontSize, bold, fontFamily) > limit)
+            {
+                lines ~= chunk;
+                chunk = piece;
+            }
+            else
+                chunk = cand;
+            pos = nextPos;
+        }
+        cur = chunk;
+    }
+
+    foreach (para; text.idup.splitLines())
+    {
+        if (para.strip.length == 0)
+        {
+            lines ~= "";
+            continue;
+        }
+        string cur;
+        foreach (word; para.split(' '))
+        {
+            const candidate = cur.length ? cur ~ " " ~ word : word;
+            if (cur.length && measureText(candidate, fontSize, bold, fontFamily) > limit)
+            {
+                lines ~= cur;
+                cur = "";
+            }
+            if (!cur.length && word.length && measureText(word, fontSize, bold, fontFamily) > limit)
+                emitOverlong(word, cur);
+            else
+                cur = cur.length ? cur ~ " " ~ word : word;
+        }
+        lines ~= cur;
+    }
+    if (!lines.length)
+        lines ~= "";
+    return lines;
 }
 
 /// Layout `root` into the given viewport.
@@ -60,9 +138,16 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
     final switch (n.kind)
     {
     case NodeKind.Text:
+        if (n.wrap && width > 0)
+        {
+            auto lines = wrapTextLines(n.text, width - n.padX * 2, n.fontSize, n.bold, n.fontFamily);
+            const lineH = n.fontSize * (n.bold ? 1.4f : 1.3f);
+            return lines.length * lineH + n.padY * 2;
+        }
+        return n.fontSize * (n.bold ? 1.4f : 1.25f) + n.padY * 2;
     case NodeKind.Button:
     case NodeKind.CheckBox:
-        return n.fontSize * (n.bold ? 1.4f : 1.25f) + n.padding * 2;
+        return n.fontSize * (n.bold ? 1.4f : 1.25f) + n.padY * 2;
     case NodeKind.TextField:
         if (n.multiline)
         {
@@ -72,9 +157,11 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
                     lines++;
             if (!n.text.length)
                 lines = 3;
-            return lines * n.fontSize * 1.35f + n.padding * 2;
+            return lines * n.fontSize * 1.35f + n.padY * 2;
         }
-        return n.fontSize * (n.bold ? 1.4f : 1.25f) + n.padding * 2;
+        return n.fontSize * (n.bold ? 1.4f : 1.25f) + n.padY * 2;
+    case NodeKind.Icon:
+        return n.iconSize + n.padY * 2;
     case NodeKind.Spacer:
         return 0;
     case NodeKind.MeshView:
@@ -82,12 +169,12 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
     case NodeKind.Canvas:
         return 240;
     case NodeKind.Custom:
-        return n.fontSize + n.padding * 2;
+        return n.fontSize + n.padY * 2;
     case NodeKind.VStack:
     case NodeKind.HStack:
     case NodeKind.Container:
     case NodeKind.ScrollView:
-        return n.padding * 2;
+        return n.padY * 2;
     }
 }
 
@@ -95,36 +182,65 @@ private void layoutChildren(ref NodeStore store, NodeId parent) @safe
 {
     ref Node p = store[parent];
     const axis = p.kind == NodeKind.HStack ? Axis.Horizontal : Axis.Vertical;
-    const innerX = p.x + p.padding;
-    const innerY = p.y + p.padding;
-    const innerW = max(0.0f, p.w - p.padding * 2);
-    const innerH = max(0.0f, p.h - p.padding * 2);
+    const innerX = p.x + p.padX;
+    const innerY = p.y + p.padY;
+    const innerW = max(0.0f, p.w - p.padX * 2);
+    const innerH = max(0.0f, p.h - p.padY * 2);
 
-    // Collect children
-    NodeId[128] buf;
+    // Collect children (stack fast-path up to 128, heap fallback beyond)
+    NodeId[128] stackBuf;
+    NodeId[] heapBuf;
     size_t count;
-    for (auto c = p.firstChild; c.valid && count < buf.length; c = store[c].nextSibling)
-        buf[count++] = c;
+    for (auto c = p.firstChild; c.valid; c = store[c].nextSibling)
+    {
+        if (count < stackBuf.length)
+            stackBuf[count++] = c;
+        else
+        {
+            if (heapBuf.length == 0)
+                heapBuf = stackBuf[].dup;
+            heapBuf ~= c;
+            count++;
+        }
+    }
     if (!count)
         return;
+    NodeId[] kids = heapBuf.length ? heapBuf : stackBuf[0 .. count];
 
     if (p.flexWrap == FlexWrap.Wrap && axis == Axis.Horizontal)
     {
-        layoutWrappedRow(store, parent, buf[0 .. count], innerX, innerY, innerW, innerH);
+        layoutWrappedRow(store, parent, kids, innerX, innerY, innerW, innerH);
         return;
     }
 
     float totalFixed = 0;
     float totalGrow = 0;
-    float[128] base;
+    float[128] stackBase;
+    float[] heapBase;
+    if (count > stackBase.length)
+        heapBase.length = count;
+    float[] base = heapBase.length ? heapBase : stackBase[0 .. count];
+
     foreach (i; 0 .. count)
     {
-        ref Node ch = store[buf[i]];
+        ref Node ch = store[kids[i]];
         float main = axis == Axis.Horizontal
             ? ch.width.resolve(innerW)
             : ch.height.resolve(innerH);
         if (isNaN(main))
-            main = measureMainAuto(ch, axis);
+        {
+            if (axis == Axis.Horizontal && ch.flexGrow > 0)
+                main = 0;
+            else if (axis == Axis.Vertical && ch.kind == NodeKind.Text && ch.wrap)
+            {
+                float crossW = ch.width.resolve(innerW);
+                if (isNaN(crossW))
+                    crossW = innerW;
+                main = measureIntrinsicHeight(store, kids[i], crossW);
+            }
+            else
+                main = measureMainAuto(store, kids[i], axis);
+        }
         base[i] = main;
         totalFixed += main;
         totalGrow += ch.flexGrow;
@@ -150,7 +266,7 @@ private void layoutChildren(ref NodeStore store, NodeId parent) @safe
     float contentMain = 0;
     foreach (i; 0 .. count)
     {
-        ref Node ch = store[buf[i]];
+        ref Node ch = store[kids[i]];
         float main = base[i];
         if (totalGrow > 0 && ch.flexGrow > 0)
             main += free * (ch.flexGrow / totalGrow);
@@ -160,10 +276,17 @@ private void layoutChildren(ref NodeStore store, NodeId parent) @safe
             ? ch.height.resolve(innerH)
             : ch.width.resolve(innerW);
         if (isNaN(cross))
-            cross = (ch.kind == NodeKind.Text || ch.kind == NodeKind.Button
+        {
+            if (ch.kind == NodeKind.Icon)
+                cross = ch.iconSize + (axis == Axis.Horizontal ? ch.padY : ch.padX) * 2;
+            else if (ch.kind == NodeKind.Text || ch.kind == NodeKind.Button
                 || ch.kind == NodeKind.TextField || ch.kind == NodeKind.CheckBox)
-                ? ch.fontSize * 1.25f + ch.padding * 2
-                : crossAvail;
+                cross = axis == Axis.Horizontal
+                    ? ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padY * 2
+                    : measureMainAuto(store, kids[i], Axis.Horizontal);
+            else
+                cross = crossAvail;
+        }
 
         float cx, cy, cw, chh;
         const scrollOffX = p.kind == NodeKind.ScrollView ? -p.scrollX : 0;
@@ -187,17 +310,19 @@ private void layoutChildren(ref NodeStore store, NodeId parent) @safe
 
         ch.width = Length.px(cw);
         ch.height = Length.px(chh);
-        layoutNode(store, buf[i], cx, cy, cw, chh);
+        layoutNode(store, kids[i], cx, cy, cw, chh);
 
-        const step = main + p.spacing + gapExtra;
+        // If a child VStack/Container expanded vertically during layout (e.g. wrapped text), use actual laid-out main size!
+        const actualMain = axis == Axis.Horizontal ? store[kids[i]].w : store[kids[i]].h;
+        const step = actualMain + p.spacing + gapExtra;
         cursor += step;
-        contentMain += main + (i + 1 < count ? p.spacing : 0);
+        contentMain += actualMain + (i + 1 < count ? p.spacing : 0);
     }
 
-    // Grow parent height for VStack if it was auto
+    // Grow parent height for VStack/Container if it was auto
     if (axis == Axis.Vertical && p.height.kind == Length.Kind.Auto)
     {
-        p.h = contentMain + p.padding * 2;
+        p.h = contentMain + p.padY * 2;
     }
 }
 
@@ -214,10 +339,12 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
         ref Node ch = store[kid];
         float main = ch.width.resolve(innerW);
         if (isNaN(main))
-            main = measureMainAuto(ch, Axis.Horizontal);
+            main = measureMainAuto(store, kid, Axis.Horizontal);
         float cross = ch.height.resolve(innerH);
         if (isNaN(cross))
-            cross = ch.fontSize * 1.25f + ch.padding * 2;
+            cross = ch.kind == NodeKind.Icon
+                ? ch.iconSize + ch.padY * 2
+                : ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padY * 2;
 
         if (x > 0 && x + main > innerW)
         {
@@ -236,11 +363,12 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
         contentH = max(contentH, y + rowH);
     }
     if (p.height.kind == Length.Kind.Auto)
-        p.h = contentH + p.padding * 2;
+        p.h = contentH + p.padY * 2;
 }
 
-private float measureMainAuto(ref Node ch, Axis axis) @safe @nogc nothrow
+private float measureMainAuto(ref NodeStore store, NodeId id, Axis axis) @safe nothrow
 {
+    ref Node ch = store[id];
     if (ch.kind == NodeKind.Text || ch.kind == NodeKind.Button
         || ch.kind == NodeKind.TextField || ch.kind == NodeKind.CheckBox)
     {
@@ -248,8 +376,8 @@ private float measureMainAuto(ref Node ch, Axis axis) @safe @nogc nothrow
         {
             auto label = ch.text.length ? ch.text : ch.placeholder;
             if (ch.kind == NodeKind.CheckBox)
-                return textMeasure(label, ch.fontSize, ch.bold) + ch.padding * 2 + ch.fontSize + 8;
-            return textMeasure(label, ch.fontSize, ch.bold) + ch.padding * 2
+                return measureText(label, ch.fontSize, ch.bold, ch.fontFamily) + ch.padX * 2 + ch.fontSize + 8;
+            return measureText(label, ch.fontSize, ch.bold, ch.fontFamily) + ch.padX * 2
                 + (ch.kind == NodeKind.Button || ch.kind == NodeKind.TextField ? 16 : 0);
         }
         if (ch.kind == NodeKind.TextField && ch.multiline)
@@ -260,16 +388,43 @@ private float measureMainAuto(ref Node ch, Axis axis) @safe @nogc nothrow
                     lines++;
             if (!ch.text.length)
                 lines = 3;
-            return lines * ch.fontSize * 1.35f + ch.padding * 2;
+            return lines * ch.fontSize * 1.35f + ch.padY * 2;
         }
-        return ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padding * 2;
+        return ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padY * 2;
     }
+    if (ch.kind == NodeKind.Icon)
+        return ch.iconSize + (axis == Axis.Horizontal ? ch.padX : ch.padY) * 2;
     if (ch.kind == NodeKind.Spacer)
         return 0;
     if (ch.kind == NodeKind.MeshView)
         return axis == Axis.Horizontal ? 160 : 120;
     if (ch.kind == NodeKind.Canvas)
         return axis == Axis.Horizontal ? 320 : 240;
+    if (ch.kind == NodeKind.ScrollView)
+        return 0;
+    if (ch.kind == NodeKind.HStack || ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container)
+    {
+        const childAxis = ch.kind == NodeKind.HStack ? Axis.Horizontal : Axis.Vertical;
+        const pad = axis == Axis.Horizontal ? ch.padX : ch.padY;
+        float sum = 0;
+        float maxVal = 0;
+        size_t count;
+        for (auto c = ch.firstChild; c.valid; c = store[c].nextSibling)
+        {
+            float v = axis == Axis.Horizontal
+                ? store[c].width.resolve(0)
+                : store[c].height.resolve(0);
+            if (isNaN(v))
+                v = measureMainAuto(store, c, axis);
+            sum += v;
+            maxVal = max(maxVal, v);
+            count++;
+        }
+        const gaps = count > 1 ? ch.spacing * (count - 1) : 0;
+        if (axis == childAxis)
+            return sum + gaps + pad * 2;
+        return maxVal + pad * 2;
+    }
     return 0;
 }
 

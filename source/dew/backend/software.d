@@ -3,11 +3,12 @@ module dew.backend.software;
 
 import dew.backend.iface;
 import dew.display_list;
+import dew.screenshot : ScreenshotBackend;
 import std.algorithm : clamp, max, min;
 import std.math : sqrt;
 
 /// RGBA8 framebuffer filled from the display list (rects + stub glyphs + clip stack).
-final class SoftwareBackend : RenderBackend
+final class SoftwareBackend : RenderBackend, ScreenshotBackend
 {
     ubyte[] pixels;
     uint width, height;
@@ -76,6 +77,12 @@ final class SoftwareBackend : RenderBackend
             case DrawOp.FillCircle:
                 fillCircle(cmd.x, cmd.y, cmd.param, cmd.color);
                 break;
+            case DrawOp.StrokeCircle:
+                strokeCircleApprox(cmd.x, cmd.y, cmd.w, cmd.color);
+                break;
+            case DrawOp.Line:
+                drawLineApprox(cmd.x, cmd.y, cmd.w, cmd.h, cmd.color);
+                break;
             case DrawOp.TextRun:
                 auto tw = cmd.text.length * cmd.fontSize * 0.5f;
                 fillRect(cmd.x, cmd.y - cmd.fontSize, tw, cmd.fontSize * 0.15f, cmd.color);
@@ -116,6 +123,16 @@ final class SoftwareBackend : RenderBackend
     override void shutdown() @safe
     {
         pixels.length = 0;
+    }
+
+    override bool captureRgba(out ubyte[] rgba, out uint w, out uint h) @safe
+    {
+        if (!pixels.length || width == 0 || height == 0)
+            return false;
+        rgba = pixels.dup;
+        w = width;
+        h = height;
+        return true;
     }
 
     private void pushClip(int x0, int y0, int x1, int y1) @safe @nogc nothrow
@@ -187,6 +204,30 @@ final class SoftwareBackend : RenderBackend
                 if (dx * dx + dy * dy <= r2)
                     fillRect(x, y, 1, 1, c);
             }
+        }
+    }
+
+    private void strokeCircleApprox(float cx, float cy, float radius, ColorRgba c) @safe
+    {
+        import std.math : cos, sin;
+
+        enum segs = 24;
+        foreach (i; 0 .. segs)
+        {
+            const a0 = i * 6.2831853f / segs;
+            const a1 = (i + 1) * 6.2831853f / segs;
+            drawLineApprox(cx + cos(a0) * radius, cy + sin(a0) * radius,
+                cx + cos(a1) * radius, cy + sin(a1) * radius, c);
+        }
+    }
+
+    private void drawLineApprox(float x0, float y0, float x1, float y1, ColorRgba c) @safe
+    {
+        const steps = cast(int)(sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) + 1);
+        foreach (s; 0 .. steps + 1)
+        {
+            const t = cast(float) s / (steps ? steps : 1);
+            fillRect(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 1, 1, c);
         }
     }
 

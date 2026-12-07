@@ -10,6 +10,7 @@ import dew.units;
 import dew.input;
 import dew.arena;
 import dew.display_list : ColorRgba;
+import dew.icon : IconGlyph;
 
 /// Builder wrapping a `NodeId` with method chaining.
 struct Widget
@@ -31,6 +32,25 @@ struct Widget
     Widget padding(float v) @safe @nogc
     {
         n.padding = v;
+        return this;
+    }
+
+    Widget paddingXY(float px, float py) @safe @nogc
+    {
+        n.paddingX = px;
+        n.paddingY = py;
+        return this;
+    }
+
+    Widget paddingX(float px) @safe @nogc
+    {
+        n.paddingX = px;
+        return this;
+    }
+
+    Widget paddingY(float py) @safe @nogc
+    {
+        n.paddingY = py;
         return this;
     }
 
@@ -91,6 +111,69 @@ struct Widget
     Widget bold(bool b = true) @safe @nogc
     {
         n.bold = b;
+        return this;
+    }
+
+    Widget fontFamily(const(char)[] family) @safe @nogc
+    {
+        n.fontFamily = family;
+        return this;
+    }
+
+    Widget wrap(bool enable = true) @safe @nogc
+    {
+        n.wrap = enable;
+        return this;
+    }
+
+    Widget scale(float s) @safe @nogc
+    {
+        n.transform.scaleX = s;
+        n.transform.scaleY = s;
+        return this;
+    }
+
+    Widget scale(float sx, float sy) @safe @nogc
+    {
+        n.transform.scaleX = sx;
+        n.transform.scaleY = sy;
+        return this;
+    }
+
+    Widget translate(float tx, float ty) @safe @nogc
+    {
+        n.transform.translateX = tx;
+        n.transform.translateY = ty;
+        return this;
+    }
+
+    Widget transform(Transform2D t) @safe @nogc
+    {
+        n.transform = t;
+        return this;
+    }
+
+    Widget hitTestRole(HitTestRole role) @safe @nogc
+    {
+        n.hitRole = role;
+        return this;
+    }
+
+    Widget windowDragRegion(bool enable = true) @safe @nogc
+    {
+        n.hitRole = enable ? HitTestRole.caption : HitTestRole.client;
+        return this;
+    }
+
+    Widget anchorId(const(char)[] id) @safe @nogc
+    {
+        n.anchorId = id;
+        return this;
+    }
+
+    Widget iconSize(float s) @safe @nogc
+    {
+        n.iconSize = s;
         return this;
     }
 
@@ -321,6 +404,14 @@ struct UiBuilder
         w.flexGrow(grow);
         return w;
     }
+
+    Widget icon(const(IconGlyph)* glyph, float size = 16) return @safe nothrow
+    {
+        auto w = make(NodeKind.Icon, glyph !is null ? glyph.name : null);
+        (*w.store)[w.id].icon = glyph;
+        (*w.store)[w.id].iconSize = size;
+        return w;
+    }
 }
 
 // --- Free-function style used by CTFE lowering / hand-written UI ---
@@ -398,6 +489,11 @@ Widget MeshView(const(ubyte)[] rgba, uint srcW, uint srcH) @safe
 Widget Spacer(float grow = 1) @safe
 {
     return ui.spacer(grow);
+}
+
+Widget Icon(const(IconGlyph)* glyph, float size = 16) @safe
+{
+    return ui.icon(glyph, size);
 }
 
 /// Marker used in markup lowering: `Spacing(12)` becomes `.spacing(12)` on parent.

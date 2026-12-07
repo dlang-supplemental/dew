@@ -3,6 +3,7 @@ module dew.event;
 
 import dew.node;
 import dew.input;
+import dew.units : HitTestRole;
 import std.math : sqrt;
 
 public import dew.input;
@@ -36,6 +37,8 @@ struct PointerRouter
     /// Keyboard focus target (Tab cycle); `NodeId` invalid = none.
     NodeId focused;
     KeyHandler onKey;
+    /// De-facto back/forward navigation handler (mouse X1/X2, Alt+Left/Right, BrowserBack/Forward).
+    NavHandler onNavigate;
 
     void clear() @safe @nogc nothrow
     {
@@ -48,6 +51,13 @@ struct PointerRouter
     {
         if (!root.valid)
             return false;
+
+        if (ev.button == PointerButton.Back || ev.button == PointerButton.Forward)
+        {
+            if (ev.phase == PointerPhase.Up && onNavigate !is null)
+                return onNavigate(ev.button == PointerButton.Back ? NavDirection.back : NavDirection.forward);
+            return ev.phase == PointerPhase.Down && onNavigate !is null;
+        }
 
         final switch (ev.phase)
         {
@@ -62,13 +72,23 @@ struct PointerRouter
         }
     }
 
-    /// Tab / Shift+Tab focus cycle; Enter activates focused Button.
+    /// Tab / Shift+Tab focus cycle; Enter activates focused Button; Alt+Left/Right navigates.
     bool dispatchKey(ref NodeStore store, NodeId root, KeyEvent ev) @safe
     {
         if (onKey !is null)
             onKey(ev);
         if (!root.valid || ev.phase != KeyPhase.Down)
             return false;
+
+        if (onNavigate !is null)
+        {
+            if (ev.key == "BrowserBack" || (ev.alt && ev.key == "ArrowLeft"))
+                if (onNavigate(NavDirection.back))
+                    return true;
+            if (ev.key == "BrowserForward" || (ev.alt && ev.key == "ArrowRight"))
+                if (onNavigate(NavDirection.forward))
+                    return true;
+        }
 
         if (ev.key == "Tab")
         {
@@ -259,9 +279,11 @@ private void deliverPointer(ref NodeStore store, NodeId id, PointerEvent ev) @sa
 NodeId hitInteractive(ref NodeStore store, NodeId id, float x, float y, PointerEvent ev) @safe
 {
     ref Node n = store[id];
+    float lx = x, ly = y;
+    n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
     for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
     {
-        auto hit = hitInteractive(store, c, x, y, ev);
+        auto hit = hitInteractive(store, c, lx, ly, ev);
         if (hit.valid)
             return hit;
     }
@@ -271,7 +293,7 @@ NodeId hitInteractive(ref NodeStore store, NodeId id, float x, float y, PointerE
     if (touchLike && (n.touchCaps & TouchCapability.TouchTarget) != 0)
         slop = defaultTouchSlop;
 
-    if (x < n.x - slop || x >= n.x + n.w + slop || y < n.y - slop || y >= n.y + n.h + slop)
+    if (lx < n.x - slop || lx >= n.x + n.w + slop || ly < n.y - slop || ly >= n.y + n.h + slop)
         return NodeId.init;
 
     const interactive = n.onPointer !is null
@@ -282,6 +304,49 @@ NodeId hitInteractive(ref NodeStore store, NodeId id, float x, float y, PointerE
         || n.kind == NodeKind.Canvas
         || n.focusable;
     return interactive ? id : NodeId.init;
+}
+
+/// Hit-test window chrome role under `(x, y)` for rimless window hosts (`WM_NCHITTEST`).
+/// Interactive controls always resolve to `HitTestRole.client`.
+HitTestRole hitTestWindowRole(ref NodeStore store, NodeId id, float x, float y) @safe
+{
+    if (!id.valid)
+        return HitTestRole.client;
+    ref Node n = store[id];
+    float lx = x, ly = y;
+    n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
+    if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
+        return HitTestRole.client;
+
+    for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+    {
+        ref Node cn = store[c];
+        if (lx >= cn.x && lx < cn.x + cn.w && ly >= cn.y && ly < cn.y + cn.h)
+        {
+            const childRole = hitTestWindowRole(store, c, lx, ly);
+            if (childRole != HitTestRole.client)
+                return childRole;
+            const childInteractive = cn.onPointer !is null
+                || cn.onClick !is null
+                || cn.kind == NodeKind.Button
+                || cn.kind == NodeKind.TextField
+                || cn.kind == NodeKind.CheckBox
+                || cn.kind == NodeKind.Canvas
+                || cn.focusable;
+            if (childInteractive)
+                return HitTestRole.client;
+        }
+    }
+    const selfInteractive = n.onPointer !is null
+        || n.onClick !is null
+        || n.kind == NodeKind.Button
+        || n.kind == NodeKind.TextField
+        || n.kind == NodeKind.CheckBox
+        || n.kind == NodeKind.Canvas
+        || n.focusable;
+    if (selfInteractive && n.hitRole == HitTestRole.client)
+        return HitTestRole.client;
+    return n.hitRole;
 }
 
 /// Legacy entry: uses a temporary router (no capture across calls). Prefer `App.pointer`.
