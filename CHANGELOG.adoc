@@ -1,5 +1,11 @@
 = changelog
 
+== 2026-12-06
+
+=== CI macos-15
+
+* Replace retired GitHub Actions `macos-14` runners with `macos-15` (retired 2026-11-02; https://github.blog/changelog/2026-10-01-github-actions-macos-14-runner-image-retirement/).
+
 == 2026-11-30
 
 === tgc 0.2.0

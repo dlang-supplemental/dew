@@ -30,7 +30,7 @@ jobs:
           - os: windows-11-arm
             triplet: windows-arm64
             artifact: dew-gallery.exe
-          - os: macos-14
+          - os: macos-15
             triplet: macos-arm64
             artifact: dew-gallery
     runs-on: ${{ matrix.os }}
