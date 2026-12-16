@@ -130,7 +130,7 @@ private void layoutNode(ref NodeStore store, NodeId id, float x, float y,
     if (n.kind == NodeKind.VStack || n.kind == NodeKind.HStack
         || n.kind == NodeKind.Container || n.kind == NodeKind.ScrollView
         || n.kind == NodeKind.Canvas)
-        layoutChildren(store, id);
+        layoutChildren(store, id, forceH);
 }
 
 private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width) @safe
@@ -179,7 +179,7 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
     }
 }
 
-private void layoutChildren(ref NodeStore store, NodeId parent) @safe
+private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = false) @safe
 {
     ref Node p = store[parent];
     const axis = p.kind == NodeKind.HStack ? Axis.Horizontal : Axis.Vertical;
@@ -210,7 +210,7 @@ private void layoutChildren(ref NodeStore store, NodeId parent) @safe
 
     if (p.flexWrap == FlexWrap.Wrap && axis == Axis.Horizontal)
     {
-        layoutWrappedRow(store, parent, kids, innerX, innerY, innerW, innerH);
+        layoutWrappedRow(store, parent, kids, innerX, innerY, innerW, innerH, forceH);
         return;
     }
 
@@ -312,7 +312,7 @@ private void layoutChildren(ref NodeStore store, NodeId parent) @safe
         const forceChildH = (axis == Axis.Horizontal)
             ? (ch.height.kind != Length.Kind.Auto || p.alignItems == AlignItems.Stretch
                 || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container))
-            : (ch.height.kind != Length.Kind.Auto
+            : (ch.height.kind != Length.Kind.Auto || ch.flexGrow > 0
                 || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container));
         layoutNode(store, kids[i], cx, cy, cw, chh, true, forceChildH);
 
@@ -323,15 +323,15 @@ private void layoutChildren(ref NodeStore store, NodeId parent) @safe
         contentMain += actualMain + (i + 1 < count ? p.spacing : 0);
     }
 
-    // Grow parent height for VStack/Container if it was auto
-    if (axis == Axis.Vertical && p.height.kind == Length.Kind.Auto)
+    // Grow parent height for VStack/Container if it was auto (and not stretched/flex-constrained)
+    if (axis == Axis.Vertical && !forceH && p.height.kind == Length.Kind.Auto)
     {
         p.h = contentMain + p.padY * 2;
     }
 }
 
 private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
-    float innerX, float innerY, float innerW, float innerH) @safe
+    float innerX, float innerY, float innerW, float innerH, bool forceH = false) @safe
 {
     ref Node p = store[parent];
     float x = 0;
@@ -366,7 +366,7 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
         rowH = max(rowH, cross);
         contentH = max(contentH, y + rowH);
     }
-    if (p.height.kind == Length.Kind.Auto)
+    if (!forceH && p.height.kind == Length.Kind.Auto)
         p.h = contentH + p.padY * 2;
 }
 
@@ -555,4 +555,35 @@ unittest
     layoutTree(store, root, 900, 600);
     assert(store[card].w == wideCardW);
     assert(store[card].h == wideCardH);
+}
+
+unittest
+{
+    // A stretched VStack inside a fixed-height HStack must not expand past HStack bounds.
+    NodeStore store;
+    Node rowN;
+    rowN.kind = NodeKind.HStack;
+    rowN.width = Length.px(500);
+    rowN.height = Length.px(100);
+    rowN.alignItems = AlignItems.Stretch;
+    auto row = store.alloc(rowN);
+
+    Node colN;
+    colN.kind = NodeKind.VStack;
+    colN.width = Length.px(200);
+    colN.spacing = 4;
+    auto col = store.alloc(colN);
+
+    foreach (_; 0 .. 10)
+    {
+        Node b;
+        b.kind = NodeKind.Button;
+        b.text = "Row";
+        b.height = Length.px(24);
+        store.appendChild(col, store.alloc(b));
+    }
+    store.appendChild(row, col);
+
+    layoutTree(store, row, 500, 100);
+    assert(store[col].h == 100);
 }

@@ -2,6 +2,10 @@
 
 == 2026-12-15
 
+=== Respect stretched/flex-constrained height on child VStacks (0.1.12)
+
+* Guarded auto-height expansion in `layoutChildren` / `layoutWrappedRow` when a `VStack`/`Container` is already height-constrained (`forceH` from `AlignItems.Stretch` or `flexGrow`), preventing stretched panes from overflowing their parent bounds.
+
 === Idempotent layout sizing, bold Vello TTF fonts & clip culling (0.1.11)
 
 * Fixed `dew.layout` overwriting `Node.width` / `Node.height` constraints during `layoutChildren` / `layoutWrappedRow`, which broke multi-pass resize shrinking/expansion on nested stacks and wrapped text.
