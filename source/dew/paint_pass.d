@@ -6,23 +6,52 @@ import dew.display_list;
 import dew.icon;
 import dew.layout : wrapTextLines;
 
+private struct PaintClipRect
+{
+    bool active;
+    float x0, y0, x1, y1;
+
+    PaintClipRect intersect(float nx, float ny, float nw, float nh) const @safe @nogc pure nothrow
+    {
+        const rx1 = nx + nw;
+        const ry1 = ny + nh;
+        if (!active)
+            return PaintClipRect(true, nx, ny, rx1, ry1);
+        const ix0 = nx > x0 ? nx : x0;
+        const iy0 = ny > y0 ? ny : y0;
+        const ix1 = rx1 < x1 ? rx1 : x1;
+        const iy1 = ry1 < y1 ? ry1 : y1;
+        return PaintClipRect(true, ix0, iy0, ix1, iy1);
+    }
+
+    bool outside(float nx, float ny, float nw, float nh) const @safe @nogc pure nothrow
+    {
+        if (!active)
+            return false;
+        return (ny + nh < y0) || (ny > y1) || (nx + nw < x0) || (nx > x1);
+    }
+}
+
 /// Emit draw commands for the subtree at `root`.
 void paintTree(ref NodeStore store, NodeId root, ref DisplayList list) @safe
 {
     if (!root.valid)
         return;
-    paintNode(store, root, list);
+    paintNode(store, root, list, PaintClipRect.init);
 }
 
-private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list) @safe
+private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, PaintClipRect clipRect) @safe
 {
     ref Node n = store[id];
     const hasTransform = !n.transform.isIdentity();
+    if (!hasTransform && clipRect.outside(n.x, n.y, n.w, n.h))
+        return;
     if (hasTransform)
         list.pushTransform(n.transform, n.x, n.y, n.w, n.h);
     const clip = n.clipContent || n.kind == NodeKind.ScrollView;
     if (clip)
         list.clipPush(n.x, n.y, n.w, n.h);
+    const childClip = clip ? (hasTransform ? PaintClipRect.init : clipRect.intersect(n.x, n.y, n.w, n.h)) : (hasTransform ? PaintClipRect.init : clipRect);
 
     final switch (n.kind)
     {
@@ -145,7 +174,7 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list) @sa
     }
 
     for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
-        paintNode(store, c, list);
+        paintNode(store, c, list, childClip);
 
     if (clip)
         list.clipPop();

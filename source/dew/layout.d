@@ -109,11 +109,12 @@ void layoutTree(ref NodeStore store, NodeId root, float viewportW, float viewpor
     layoutNode(store, root, 0, 0, viewportW, viewportH);
 }
 
-private void layoutNode(ref NodeStore store, NodeId id, float x, float y, float availW, float availH) @safe
+private void layoutNode(ref NodeStore store, NodeId id, float x, float y,
+    float availW, float availH, bool forceW = false, bool forceH = false) @safe
 {
     ref Node n = store[id];
-    float w = n.width.resolve(availW);
-    float h = n.height.resolve(availH);
+    float w = forceW ? availW : n.width.resolve(availW);
+    float h = forceH ? availH : n.height.resolve(availH);
 
     if (isNaN(w))
         w = availW;
@@ -308,9 +309,12 @@ private void layoutChildren(ref NodeStore store, NodeId parent) @safe
             chh = main;
         }
 
-        ch.width = Length.px(cw);
-        ch.height = Length.px(chh);
-        layoutNode(store, kids[i], cx, cy, cw, chh);
+        const forceChildH = (axis == Axis.Horizontal)
+            ? (ch.height.kind != Length.Kind.Auto || p.alignItems == AlignItems.Stretch
+                || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container))
+            : (ch.height.kind != Length.Kind.Auto
+                || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container));
+        layoutNode(store, kids[i], cx, cy, cw, chh, true, forceChildH);
 
         // If a child VStack/Container expanded vertically during layout (e.g. wrapped text), use actual laid-out main size!
         const actualMain = axis == Axis.Horizontal ? store[kids[i]].w : store[kids[i]].h;
@@ -355,9 +359,9 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
         }
         const cx = innerX + x - p.scrollX;
         const cy = innerY + y - p.scrollY;
-        ch.width = Length.px(main);
-        ch.height = Length.px(cross);
-        layoutNode(store, kid, cx, cy, main, cross);
+        const forceWrapH = ch.height.kind != Length.Kind.Auto
+            || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container);
+        layoutNode(store, kid, cx, cy, main, cross, true, forceWrapH);
         x += main + p.spacing;
         rowH = max(rowH, cross);
         contentH = max(contentH, y + rowH);
@@ -507,4 +511,48 @@ unittest
     layoutTree(store, root, 200, 40);
     // Centered 40px button in 200 → x ≈ 80
     assert(store[aid].x > 70 && store[aid].x < 90);
+}
+
+unittest
+{
+    // Multi-pass resize must not overwrite percent/auto constraints in NodeStore.
+    NodeStore store;
+    Node rootN;
+    rootN.kind = NodeKind.VStack;
+    rootN.width = Length.percent(100);
+    rootN.height = Length.percent(100);
+    rootN.padding = 12;
+    rootN.spacing = 8;
+    auto root = store.alloc(rootN);
+
+    Node cardN;
+    cardN.kind = NodeKind.VStack;
+    cardN.width = Length.percent(100);
+    cardN.padding = 8;
+    auto card = store.alloc(cardN);
+
+    Node txtN;
+    txtN.kind = NodeKind.Text;
+    txtN.text = "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu.";
+    txtN.fontSize = 14;
+    txtN.wrap = true;
+    txtN.width = Length.percent(100);
+    auto txt = store.alloc(txtN);
+
+    store.appendChild(card, txt);
+    store.appendChild(root, card);
+
+    layoutTree(store, root, 900, 600);
+    const wideCardW = store[card].w;
+    const wideCardH = store[card].h;
+
+    layoutTree(store, root, 260, 600);
+    const narrowCardW = store[card].w;
+    const narrowCardH = store[card].h;
+    assert(narrowCardW < wideCardW);
+    assert(narrowCardH > wideCardH);
+
+    layoutTree(store, root, 900, 600);
+    assert(store[card].w == wideCardW);
+    assert(store[card].h == wideCardH);
 }

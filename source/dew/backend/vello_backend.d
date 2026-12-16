@@ -41,6 +41,7 @@ else
             VelloBackendId backend = VelloBackendId.All) @trusted
         {
             initVello();
+            installUiFontTextMeasure();
             width = w;
             height = h;
             ctx = new Context(hwnd, hinstance, w, h, backend);
@@ -52,6 +53,7 @@ else
             VelloBackendId backend = VelloBackendId.All) @trusted
         {
             initVello();
+            installUiFontTextMeasure();
             width = w;
             height = h;
             ctx = Context.forX11(display, window, screen, w, h, backend);
@@ -63,6 +65,7 @@ else
             VelloBackendId backend = VelloBackendId.All) @trusted
         {
             initVello();
+            installUiFontTextMeasure();
             width = w;
             height = h;
             ctx = Context.forWayland(display, surface, w, h, backend);
@@ -91,8 +94,10 @@ else
                 resize(w, h);
             scene.reset();
             scene.clear(Color(0.12f, 0.12f, 0.14f, 1.0f));
-            auto font = uiFontBytes();
-            const fontIdx = uiFontIndex();
+            auto fontReg = uiFontBytes(false);
+            const fontRegIdx = uiFontIndex(false);
+            auto fontBold = uiFontBytes(true);
+            const fontBoldIdx = uiFontIndex(true);
             foreach (ref cmd; list.cmds)
             {
                 final switch (cmd.op)
@@ -143,6 +148,8 @@ else
                         cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
                     break;
                 case DrawOp.TextRun:
+                    auto font = cmd.bold ? fontBold : fontReg;
+                    const fontIdx = cmd.bold ? fontBoldIdx : fontRegIdx;
                     if (font.length && cmd.text.length)
                     {
                         scene.drawText(font, fontIdx, cmd.fontSize,

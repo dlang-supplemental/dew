@@ -1,5 +1,13 @@
 = changelog
 
+== 2026-12-15
+
+=== Idempotent layout sizing, bold Vello TTF fonts & clip culling (0.1.11)
+
+* Fixed `dew.layout` overwriting `Node.width` / `Node.height` constraints during `layoutChildren` / `layoutWrappedRow`, which broke multi-pass resize shrinking/expansion on nested stacks and wrapped text.
+* Added pure-D TrueType `head`/`hhea`/`hmtx`/`cmap` advance-width measurement (`installUiFontTextMeasure`, `measureUiFontText`) and bold system font loading (`uiFontBytes(bool bold)`) in `dew.backend.font`, wired into `VelloRenderBackend`.
+* Added active clip-rect visibility culling in `dew.paint_pass` (`ScrollView` and clipped containers skip offscreen subtrees).
+
 == 2026-12-07
 
 === Transforms, themed vector icons, layout fixes, inspection, screenshots & nav (0.1.10)
