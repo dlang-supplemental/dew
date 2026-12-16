@@ -6,7 +6,8 @@ import dew.input;
 import dew.display_list : ColorRgba;
 import dew.icon : IconGlyph;
 
-public import dew.input : ClickHandler, PointerHandler, KeyHandler, TouchCapability, PointerEvent;
+public import dew.input : ClickHandler, PointerHandler, KeyHandler, TextInputHandler, WheelHandler,
+    TouchCapability, PointerEvent, TextInputEvent, WheelEvent, CursorShape;
 public import dew.display_list : ColorRgba;
 public import dew.icon : IconGlyph;
 
@@ -91,8 +92,15 @@ struct Node
     ClickHandler onClick;
     PointerHandler onPointer;
     KeyHandler onKey;
+    TextInputHandler onTextInput;
+    WheelHandler onWheel;
     /// Touch / pointer capability mask (see `TouchCapability`).
     uint touchCaps;
+    /// Hover mouse cursor shape (set `cursorSet = true` to override kind default).
+    CursorShape cursor = CursorShape.Default;
+    bool cursorSet;
+    /// Stable key to preserve focus across `NodeStore.clear()` rebuilds.
+    const(char)[] focusKey;
 
     /// Participates in Tab focus order when true (Buttons/fields are always focusable).
     bool focusable;
@@ -110,12 +118,21 @@ struct Node
     const(ubyte)[] meshPixels;
     uint meshSrcW;
     uint meshSrcH;
+    float imageAlpha = 1.0f;
 
-    /// Optional solid fill behind the node (Canvas / sticky note surfaces).
+    /// Optional solid fill / foreground text color override (Canvas / sticky note surfaces).
     bool fillBackground;
     ColorRgba bgColor = ColorRgba(255, 255, 255, 255);
+    bool fgColorSet;
+    ColorRgba fgColor = ColorRgba(18, 18, 22, 255);
     /// TextField: wrap/`\n` aware editing surface.
     bool multiline;
+    /// TextField: caret / selection / scroll state (bytes in UTF-8 `text`).
+    int caretByte = -1;
+    int selStartByte = -1;
+    int selEndByte = -1;
+    float textScrollX = 0;
+    float textScrollY = 0;
     /// Canvas: draw a light rule grid under children.
     bool showGrid;
 

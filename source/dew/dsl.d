@@ -18,7 +18,7 @@ struct Widget
     NodeId id;
     NodeStore* store;
 
-    private ref Node n() @safe @nogc
+    private ref Node n() @safe @nogc nothrow
     {
         return (*store)[id];
     }
@@ -192,6 +192,70 @@ struct Widget
     Widget onKey(KeyHandler h) @safe @nogc
     {
         n.onKey = h;
+        return this;
+    }
+
+    Widget onTextInput(TextInputHandler h) @safe @nogc
+    {
+        n.onTextInput = h;
+        return this;
+    }
+
+    Widget onWheel(WheelHandler h) @safe @nogc
+    {
+        n.onWheel = h;
+        return this;
+    }
+
+    Widget cursor(CursorShape c) @safe @nogc nothrow
+    {
+        n.cursor = c;
+        n.cursorSet = true;
+        return this;
+    }
+
+    Widget focusKey(const(char)[] key) @safe @nogc
+    {
+        n.focusKey = key;
+        return this;
+    }
+
+    Widget imageAlpha(float a) @safe @nogc
+    {
+        n.imageAlpha = a;
+        return this;
+    }
+
+    /// Attach a raster RGBA8 background image composited behind a container (e.g. card backdrop).
+    Widget backgroundImage(const(ubyte)[] rgba, uint srcW, uint srcH, float alpha = 0.20f) @safe
+    {
+        n.meshPixels = rgba;
+        n.meshSrcW = srcW;
+        n.meshSrcH = srcH;
+        n.imageAlpha = alpha;
+        return this;
+    }
+
+    /// Override foreground text color on `Text` / `TextField` nodes (e.g. sticky note contrast ink).
+    Widget color(ColorRgba c) @safe @nogc
+    {
+        n.fgColor = c;
+        n.fgColorSet = true;
+        return this;
+    }
+
+    Widget caret(int byteOff, int selStart = -1, int selEnd = -1) @safe @nogc
+    {
+        n.caretByte = byteOff;
+        n.selStartByte = selStart;
+        n.selEndByte = selEnd;
+        return this;
+    }
+
+    Widget textScroll(float sx, float sy) @safe @nogc
+    {
+        n.textScrollX = sx;
+        n.textScrollY = sy;
         return this;
     }
 
@@ -381,20 +445,22 @@ struct UiBuilder
 
     Widget button(const(char)[] label) return @safe nothrow
     {
-        return make(NodeKind.Button, label);
+        auto w = make(NodeKind.Button, label);
+        w.cursor(CursorShape.Pointer);
+        return w;
     }
 
     Widget textField(const(char)[] value = null) return @safe
     {
         auto w = make(NodeKind.TextField, value);
-        w.focusable(true);
+        w.focusable(true).clipContent(true).cursor(CursorShape.IBeam);
         return w;
     }
 
     Widget checkBox(const(char)[] label, bool isChecked = false) return @safe
     {
         auto w = make(NodeKind.CheckBox, label);
-        w.checked(isChecked).focusable(true).touchFriendly();
+        w.checked(isChecked).focusable(true).touchFriendly().cursor(CursorShape.Pointer);
         return w;
     }
 

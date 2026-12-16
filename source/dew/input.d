@@ -86,6 +86,51 @@ struct KeyEvent
 
 alias KeyHandler = void delegate(KeyEvent ev) @safe;
 
+/// Translated text input event (separate from raw keydown so `WM_CHAR` never duplicates `WM_KEYDOWN`).
+struct TextInputEvent
+{
+    string text;
+}
+
+alias TextInputHandler = void delegate(TextInputEvent ev) @safe;
+
+/// Mouse wheel / trackpad scroll event.
+struct WheelEvent
+{
+    float x = 0;
+    float y = 0;
+    float dx = 0;
+    float dy = 0;
+    bool ctrl;
+    bool shift;
+    bool alt;
+    bool meta;
+}
+
+alias WheelHandler = bool delegate(WheelEvent ev) @safe;
+
+enum CursorShape : ubyte
+{
+    Default,
+    IBeam,
+    Pointer,
+    ResizeEW,
+    ResizeNS,
+    Grab,
+    Grabbing,
+}
+
+TextInputEvent textInput(string text) @safe pure nothrow
+{
+    return TextInputEvent(text);
+}
+
+WheelEvent wheelEvent(float x, float y, float dx, float dy,
+    bool ctrl = false, bool shift = false, bool alt = false, bool meta = false) @safe @nogc pure nothrow
+{
+    return WheelEvent(x, y, dx, dy, ctrl, shift, alt, meta);
+}
+
 PointerEvent touchDown(float x, float y, uint id = 1, bool primary = true) @safe @nogc pure nothrow
 {
     PointerEvent e;

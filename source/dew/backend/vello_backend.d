@@ -178,6 +178,12 @@ else
                 case DrawOp.PathLineTo:
                     scene.lineTo(cmd.x, cmd.y);
                     break;
+                case DrawOp.PathQuadTo:
+                    scene.quadTo(cmd.c1x, cmd.c1y, cmd.x, cmd.y);
+                    break;
+                case DrawOp.PathCubicTo:
+                    scene.cubicTo(cmd.c1x, cmd.c1y, cmd.c2x, cmd.c2y, cmd.x, cmd.y);
+                    break;
                 case DrawOp.PathClose:
                     scene.closePath();
                     break;

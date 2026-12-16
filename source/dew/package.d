@@ -12,6 +12,8 @@ public import dew.units;
 public import dew.scale;
 public import dew.arena;
 public import dew.icon;
+public import dew.svg;
+public import dew.resample;
 public import dew.node;
 public import dew.input;
 public import dew.signal;

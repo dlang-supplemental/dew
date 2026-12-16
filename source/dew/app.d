@@ -152,14 +152,29 @@ struct App
         return pointers.dispatchKey(ui.store, root, ev);
     }
 
+    bool textInput(TextInputEvent ev) @safe
+    {
+        return pointers.dispatchTextInput(ui.store, root, ev);
+    }
+
+    bool wheel(WheelEvent ev) @safe
+    {
+        return pointers.dispatchWheel(ui.store, root, ev);
+    }
+
+    void restoreFocus() @safe nothrow
+    {
+        pointers.restoreFocus(ui.store, root);
+    }
+
     @property NodeId focused() const @safe @nogc pure nothrow
     {
         return pointers.focused;
     }
 
-    void focus(NodeId id) @safe @nogc nothrow
+    void focus(NodeId id) @safe nothrow
     {
-        pointers.focused = id;
+        pointers.setFocus(ui.store, id);
     }
 
     /// Resize the **logical** viewport; backend gets physical pixels.

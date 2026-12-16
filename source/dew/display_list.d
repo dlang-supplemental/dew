@@ -18,6 +18,8 @@ enum DrawOp : ubyte
     PathBegin,
     PathMoveTo,
     PathLineTo,
+    PathQuadTo,
+    PathCubicTo,
     PathClose,
     PathFill,
     PathStroke,
@@ -50,6 +52,11 @@ struct DrawCmd
     const(char)[] fontFamily;
     /// Stroke width, corner radius, or unused.
     float param;
+    /// Optional secondary radius (e.g. StrokeRect corner radius) & Bezier control points.
+    float cornerRadius = 0;
+    float c1x = 0, c1y = 0, c2x = 0, c2y = 0;
+    float alpha = 1.0f;
+    bool roundCap = true;
     uint srcW, srcH;
     const(ubyte)[] pixels;
 }
@@ -127,7 +134,7 @@ struct DisplayList
         cmds ~= d;
     }
 
-    void strokeRect(float x, float y, float w, float h, ColorRgba c, float width = 1) @safe nothrow
+    void strokeRect(float x, float y, float w, float h, ColorRgba c, float width = 1, float cornerRadius = 0) @safe nothrow
     {
         xformPt(x, y);
         DrawCmd d;
@@ -138,7 +145,13 @@ struct DisplayList
         d.h = h * xformScaleY();
         d.color = c;
         d.param = width * xformScale();
+        d.cornerRadius = cornerRadius * xformScale();
         cmds ~= d;
+    }
+
+    void strokeRoundedRect(float x, float y, float w, float h, float radius, ColorRgba c, float width = 1) @safe nothrow
+    {
+        strokeRect(x, y, w, h, c, width, radius);
     }
 
     void fillRoundedRect(float x, float y, float w, float h, float radius, ColorRgba c) @safe nothrow
@@ -257,6 +270,35 @@ struct DisplayList
         cmds ~= d;
     }
 
+    void pathQuadTo(float cx, float cy, float x, float y) @safe nothrow
+    {
+        xformPt(cx, cy);
+        xformPt(x, y);
+        DrawCmd d;
+        d.op = DrawOp.PathQuadTo;
+        d.c1x = cx;
+        d.c1y = cy;
+        d.x = x;
+        d.y = y;
+        cmds ~= d;
+    }
+
+    void pathCubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y) @safe nothrow
+    {
+        xformPt(c1x, c1y);
+        xformPt(c2x, c2y);
+        xformPt(x, y);
+        DrawCmd d;
+        d.op = DrawOp.PathCubicTo;
+        d.c1x = c1x;
+        d.c1y = c1y;
+        d.c2x = c2x;
+        d.c2y = c2y;
+        d.x = x;
+        d.y = y;
+        cmds ~= d;
+    }
+
     void pathClose() @safe nothrow
     {
         DrawCmd d;
@@ -272,18 +314,19 @@ struct DisplayList
         cmds ~= d;
     }
 
-    void pathStroke(float width, ColorRgba c) @safe nothrow
+    void pathStroke(float width, ColorRgba c, bool roundCap = true) @safe nothrow
     {
         DrawCmd d;
         d.op = DrawOp.PathStroke;
         d.param = width * xformScale();
         d.color = c;
+        d.roundCap = roundCap;
         cmds ~= d;
     }
 
     /// RGBA8 unpremultiplied, row-major `srcW * srcH * 4` bytes.
     void imageBlit(float x, float y, float dstW, float dstH,
-        uint srcW, uint srcH, const(ubyte)[] pixels) @safe nothrow
+        uint srcW, uint srcH, const(ubyte)[] pixels, float alpha = 1.0f) @safe nothrow
     {
         xformPt(x, y);
         DrawCmd d;
@@ -295,6 +338,7 @@ struct DisplayList
         d.srcW = srcW;
         d.srcH = srcH;
         d.pixels = pixels;
+        d.alpha = alpha;
         cmds ~= d;
     }
     /// Multiply geometry into physical pixels using `scale` (no-op when identity).
@@ -322,6 +366,8 @@ struct DisplayList
                 d.h *= sy;
                 if (d.op == DrawOp.StrokeRect || d.op == DrawOp.FillRoundedRect)
                     d.param *= sAvg;
+                if (d.op == DrawOp.StrokeRect)
+                    d.cornerRadius *= sAvg;
                 break;
             case DrawOp.FillCircle:
                 d.x *= sx;
@@ -348,6 +394,20 @@ struct DisplayList
                 break;
             case DrawOp.PathMoveTo:
             case DrawOp.PathLineTo:
+                d.x *= sx;
+                d.y *= sy;
+                break;
+            case DrawOp.PathQuadTo:
+                d.c1x *= sx;
+                d.c1y *= sy;
+                d.x *= sx;
+                d.y *= sy;
+                break;
+            case DrawOp.PathCubicTo:
+                d.c1x *= sx;
+                d.c1y *= sy;
+                d.c2x *= sx;
+                d.c2y *= sy;
                 d.x *= sx;
                 d.y *= sy;
                 break;

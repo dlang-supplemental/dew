@@ -3,6 +3,7 @@ module dew.backend.software;
 
 import dew.backend.iface;
 import dew.display_list;
+import dew.resample : resampleAuto, ResampleContext;
 import dew.screenshot : ScreenshotBackend;
 import std.algorithm : clamp, max, min;
 import std.math : sqrt;
@@ -28,8 +29,9 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
         bool move;
     }
 
-    private PathPt[256] pathPts;
+    private PathPt[2048] pathPts;
     private size_t pathLen;
+    private float curX = 0, curY = 0;
 
     this(uint w = 800, uint h = 600) @safe
     {
@@ -97,14 +99,49 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
                 break;
             case DrawOp.PathBegin:
                 pathLen = 0;
+                curX = 0; curY = 0;
                 break;
             case DrawOp.PathMoveTo:
                 if (pathLen < pathPts.length)
                     pathPts[pathLen++] = PathPt(cmd.x, cmd.y, true);
+                curX = cmd.x; curY = cmd.y;
                 break;
             case DrawOp.PathLineTo:
                 if (pathLen < pathPts.length)
                     pathPts[pathLen++] = PathPt(cmd.x, cmd.y, false);
+                curX = cmd.x; curY = cmd.y;
+                break;
+            case DrawOp.PathQuadTo:
+                {
+                    const x0 = curX, y0 = curY;
+                    enum segs = 24;
+                    foreach (s; 1 .. segs + 1)
+                    {
+                        const t = cast(float) s / segs;
+                        const it = 1.0f - t;
+                        const px = it * it * x0 + 2 * it * t * cmd.c1x + t * t * cmd.x;
+                        const py = it * it * y0 + 2 * it * t * cmd.c1y + t * t * cmd.y;
+                        if (pathLen < pathPts.length)
+                            pathPts[pathLen++] = PathPt(px, py, false);
+                    }
+                    curX = cmd.x; curY = cmd.y;
+                }
+                break;
+            case DrawOp.PathCubicTo:
+                {
+                    const x0 = curX, y0 = curY;
+                    enum segs = 28;
+                    foreach (s; 1 .. segs + 1)
+                    {
+                        const t = cast(float) s / segs;
+                        const it = 1.0f - t;
+                        const px = it * it * it * x0 + 3 * it * it * t * cmd.c1x + 3 * it * t * t * cmd.c2x + t * t * t * cmd.x;
+                        const py = it * it * it * y0 + 3 * it * it * t * cmd.c1y + 3 * it * t * t * cmd.c2y + t * t * t * cmd.y;
+                        if (pathLen < pathPts.length)
+                            pathPts[pathLen++] = PathPt(px, py, false);
+                    }
+                    curX = cmd.x; curY = cmd.y;
+                }
                 break;
             case DrawOp.PathClose:
                 break;
@@ -113,7 +150,7 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
                 strokePathApprox(cmd.color);
                 break;
             case DrawOp.ImageBlit:
-                blitImage(cmd.x, cmd.y, cmd.w, cmd.h, cmd.srcW, cmd.srcH, cmd.pixels);
+                blitImage(cmd.x, cmd.y, cmd.w, cmd.h, cmd.srcW, cmd.srcH, cmd.pixels, cmd.alpha);
                 break;
             }
         }
@@ -254,30 +291,36 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
     }
 
     private void blitImage(float fx, float fy, float dw, float dh,
-        uint srcW, uint srcH, const(ubyte)[] src) @safe
+        uint srcW, uint srcH, const(ubyte)[] src, float alpha = 1.0f) @safe
     {
-        if (!src.length || !srcW || !srcH)
+        if (!src.length || !srcW || !srcH || dw < 1 || dh < 1)
             return;
         const need = cast(size_t) srcW * srcH * 4;
         if (src.length < need)
             return;
-        foreach (dy; 0 .. cast(int) dh)
+        const dW = cast(uint) dw;
+        const dH = cast(uint) dh;
+        ubyte[] resampled;
+        resampleAuto(src, srcW, srcH, resampled, dW, dH);
+        const aMul = clamp(alpha, 0.0f, 1.0f);
+        foreach (dy; 0 .. dH)
         {
-            const sy = cast(int)((dy + 0.5f) * srcH / dh);
-            if (sy < 0 || sy >= cast(int) srcH)
-                continue;
-            foreach (dx; 0 .. cast(int) dw)
+            foreach (dx; 0 .. dW)
             {
-                const sx = cast(int)((dx + 0.5f) * srcW / dw);
-                if (sx < 0 || sx >= cast(int) srcW)
+                const si = (cast(size_t) dy * dW + dx) * 4;
+                const ubyte sa = cast(ubyte)(resampled[si + 3] * aMul);
+                if (sa == 0) continue;
+                const int px = cast(int) fx + cast(int) dx;
+                const int py = cast(int) fy + cast(int) dy;
+                if (px < 0 || py < 0 || px >= cast(int) width || py >= cast(int) height)
                     continue;
-                const si = (cast(size_t) sy * srcW + sx) * 4;
-                ColorRgba c;
-                c.r = src[si + 0];
-                c.g = src[si + 1];
-                c.b = src[si + 2];
-                c.a = src[si + 3];
-                fillRect(fx + dx, fy + dy, 1, 1, c);
+                const di = (cast(size_t) py * width + px) * 4;
+                const float fa = sa / 255.0f;
+                const float ia = 1.0f - fa;
+                pixels[di + 0] = cast(ubyte)(resampled[si + 0] * fa + pixels[di + 0] * ia);
+                pixels[di + 1] = cast(ubyte)(resampled[si + 1] * fa + pixels[di + 1] * ia);
+                pixels[di + 2] = cast(ubyte)(resampled[si + 2] * fa + pixels[di + 2] * ia);
+                pixels[di + 3] = 255;
             }
         }
     }

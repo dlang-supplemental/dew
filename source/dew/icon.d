@@ -152,7 +152,7 @@ void emitIcon(ref DisplayList list, const(IconGlyph)* glyph, float x, float y, f
             if (layer.fill)
                 list.pathFill(col);
             else
-                list.pathStroke(sw > 0.5f ? sw : 0.5f, col);
+                list.pathStroke(sw > 0.5f ? sw : 0.5f, col, layer.roundCap);
             inPath = false;
         }
 
@@ -186,18 +186,9 @@ void emitIcon(ref DisplayList list, const(IconGlyph)* glyph, float x, float y, f
             case IconOp.quadTo:
                 ensurePath();
                 {
-                    const x0 = curX, y0 = curY;
                     const cx = sx(p.a), cy = sy(p.b);
                     const x1 = sx(p.c), y1 = sy(p.d);
-                    enum segs = 10;
-                    foreach (i; 1 .. segs + 1)
-                    {
-                        const t = cast(float) i / segs;
-                        const it = 1.0f - t;
-                        const px = it * it * x0 + 2 * it * t * cx + t * t * x1;
-                        const py = it * it * y0 + 2 * it * t * cy + t * t * y1;
-                        list.pathLineTo(px, py);
-                    }
+                    list.pathQuadTo(cx, cy, x1, y1);
                     curX = x1;
                     curY = y1;
                 }
@@ -205,19 +196,10 @@ void emitIcon(ref DisplayList list, const(IconGlyph)* glyph, float x, float y, f
             case IconOp.cubicTo:
                 ensurePath();
                 {
-                    const x0 = curX, y0 = curY;
                     const c1x = sx(p.a), c1y = sy(p.b);
                     const c2x = sx(p.c), c2y = sy(p.d);
                     const x1 = sx(p.e), y1 = sy(p.f);
-                    enum segs = 12;
-                    foreach (i; 1 .. segs + 1)
-                    {
-                        const t = cast(float) i / segs;
-                        const it = 1.0f - t;
-                        const px = it * it * it * x0 + 3 * it * it * t * c1x + 3 * it * t * t * c2x + t * t * t * x1;
-                        const py = it * it * it * y0 + 3 * it * it * t * c1y + 3 * it * t * t * c2y + t * t * t * y1;
-                        list.pathLineTo(px, py);
-                    }
+                    list.pathCubicTo(c1x, c1y, c2x, c2y, x1, y1);
                     curX = x1;
                     curY = y1;
                 }
@@ -245,7 +227,7 @@ void emitIcon(ref DisplayList list, const(IconGlyph)* glyph, float x, float y, f
                 if (layer.fill)
                     list.fillRoundedRect(sx(p.a), sy(p.b), p.c * s, p.d * s, p.e * s, col);
                 else
-                    list.strokeRect(sx(p.a), sy(p.b), p.c * s, p.d * s, col, sw > 0.5f ? sw : 0.5f);
+                    list.strokeRoundedRect(sx(p.a), sy(p.b), p.c * s, p.d * s, p.e * s, col, sw > 0.5f ? sw : 0.5f);
                 break;
             }
         }

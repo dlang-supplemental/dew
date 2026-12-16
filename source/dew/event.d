@@ -36,6 +36,8 @@ struct PointerRouter
     ActivePointer[maxActivePointers] slots;
     /// Keyboard focus target (Tab cycle); `NodeId` invalid = none.
     NodeId focused;
+    /// Logical focus key preserved across `NodeStore.clear()` rebuilds.
+    string focusedKey;
     KeyHandler onKey;
     /// De-facto back/forward navigation handler (mouse X1/X2, Alt+Left/Right, BrowserBack/Forward).
     NavHandler onNavigate;
@@ -45,6 +47,45 @@ struct PointerRouter
         foreach (ref s; slots)
             s = ActivePointer.init;
         focused = NodeId.init;
+        focusedKey = null;
+    }
+
+    /// Re-bind `focused` by `focusedKey` after a `NodeStore` rebuild.
+    void restoreFocus(ref NodeStore store, NodeId root) @safe nothrow
+    {
+        if (!focusedKey.length || !root.valid)
+            return;
+        auto found = findByFocusKey(store, root, focusedKey);
+        if (found.valid)
+            focused = found;
+        else
+            focused = NodeId.init;
+    }
+
+    void setFocus(ref NodeStore store, NodeId id) @safe nothrow
+    {
+        focused = id;
+        if (id.valid && id.index < store.length && store[id].focusKey.length)
+            focusedKey = store[id].focusKey.idup;
+        else
+            focusedKey = null;
+    }
+
+    /// Query active mouse cursor shape (captured drag target overrides hover).
+    CursorShape hoveredCursor(ref NodeStore store, NodeId root, float x, float y) @safe
+    {
+        foreach (ref s; slots)
+        {
+            if (s.occupied && s.target.valid && s.target.index < store.length)
+            {
+                auto c = resolveNodeCursor(store[s.target]);
+                if (c != CursorShape.Default)
+                    return c;
+            }
+        }
+        if (!root.valid)
+            return CursorShape.Default;
+        return cursorAtPoint(store, root, x, y);
     }
 
     bool dispatch(ref NodeStore store, NodeId root, PointerEvent ev) @safe
@@ -72,15 +113,15 @@ struct PointerRouter
         }
     }
 
-    /// Tab / Shift+Tab focus cycle; Enter activates focused Button; Alt+Left/Right navigates.
+    /// Tab / Shift+Tab focus cycle; Enter/Space activates focused Button; Alt+Left/Right navigates.
     bool dispatchKey(ref NodeStore store, NodeId root, KeyEvent ev) @safe
     {
         if (onKey !is null)
             onKey(ev);
-        if (!root.valid || ev.phase != KeyPhase.Down)
+        if (!root.valid || (ev.phase != KeyPhase.Down && ev.phase != KeyPhase.Repeat))
             return false;
 
-        if (onNavigate !is null)
+        if (ev.phase == KeyPhase.Down && onNavigate !is null)
         {
             if (ev.key == "BrowserBack" || (ev.alt && ev.key == "ArrowLeft"))
                 if (onNavigate(NavDirection.back))
@@ -90,17 +131,16 @@ struct PointerRouter
                     return true;
         }
 
-        if (ev.key == "Tab")
+        if (ev.key == "Tab" && ev.phase == KeyPhase.Down)
         {
-            focused = nextFocusable(store, root, focused, !ev.shift);
+            setFocus(store, nextFocusable(store, root, focused, !ev.shift));
             return focused.valid;
         }
-        if (ev.key == "Enter" || ev.key == " ")
+        if (focused.valid && focused.index < store.length)
         {
-            if (!focused.valid)
-                return false;
             ref Node n = store[focused];
-            if (n.kind == NodeKind.Button && n.onClick !is null)
+            if ((ev.key == "Enter" || ev.key == " ") && ev.phase == KeyPhase.Down
+                && (n.kind == NodeKind.Button || n.kind == NodeKind.CheckBox) && n.onClick !is null)
             {
                 n.onClick();
                 return true;
@@ -111,12 +151,28 @@ struct PointerRouter
                 return true;
             }
         }
-        if (focused.valid && store[focused].onKey !is null)
+        return false;
+    }
+
+    /// Deliver translated text input (e.g. `WM_CHAR`) exclusively to focused node's `onTextInput`.
+    bool dispatchTextInput(ref NodeStore store, NodeId root, TextInputEvent ev) @safe
+    {
+        if (!root.valid || !ev.text.length)
+            return false;
+        if (focused.valid && focused.index < store.length && store[focused].onTextInput !is null)
         {
-            store[focused].onKey(ev);
+            store[focused].onTextInput(ev);
             return true;
         }
         return false;
+    }
+
+    /// Route mouse wheel to deepest `onWheel` handler under `(ev.x, ev.y)`.
+    bool dispatchWheel(ref NodeStore store, NodeId root, WheelEvent ev) @safe
+    {
+        if (!root.valid)
+            return false;
+        return deliverWheel(store, root, ev);
     }
 
 private:
@@ -125,7 +181,10 @@ private:
         // Non-primary contacts require MultiTouch on the hit target (or none).
         auto hit = hitInteractive(store, root, ev.x, ev.y, ev);
         if (!hit.valid)
+        {
+            setFocus(store, NodeId.init);
             return false;
+        }
 
         ref Node n = store[hit];
         if (!ev.primary && (n.touchCaps & TouchCapability.MultiTouch) == 0
@@ -137,7 +196,7 @@ private:
 
         if (n.focusable || n.kind == NodeKind.Button || n.kind == NodeKind.TextField
             || n.kind == NodeKind.CheckBox)
-            focused = hit;
+            setFocus(store, hit);
 
         deliverPointer(store, hit, ev);
         return true;
@@ -191,12 +250,7 @@ private:
 
         if (!wasDragging && withinSlop && wantsTap)
         {
-            if (n.kind == NodeKind.Button && n.onClick !is null)
-            {
-                n.onClick();
-                return true;
-            }
-            if (n.kind == NodeKind.CheckBox && n.onClick !is null)
+            if (n.onClick !is null)
             {
                 n.onClick();
                 return true;
@@ -273,6 +327,68 @@ private void deliverPointer(ref NodeStore store, NodeId id, PointerEvent ev) @sa
     ref Node n = store[id];
     if (n.onPointer !is null)
         n.onPointer(ev);
+}
+
+private NodeId findByFocusKey(ref NodeStore store, NodeId id, const(char)[] key) @safe nothrow
+{
+    if (!id.valid)
+        return NodeId.init;
+    if (store[id].focusKey == key)
+        return id;
+    for (auto c = store[id].firstChild; c.valid; c = store[c].nextSibling)
+    {
+        auto hit = findByFocusKey(store, c, key);
+        if (hit.valid)
+            return hit;
+    }
+    return NodeId.init;
+}
+
+private CursorShape resolveNodeCursor(const ref Node n) @safe @nogc pure nothrow
+{
+    if (n.cursorSet)
+        return n.cursor;
+    if (n.kind == NodeKind.TextField)
+        return CursorShape.IBeam;
+    if (n.kind == NodeKind.Button || n.kind == NodeKind.CheckBox || n.onClick !is null)
+        return CursorShape.Pointer;
+    return CursorShape.Default;
+}
+
+private CursorShape cursorAtPoint(ref NodeStore store, NodeId id, float x, float y) @safe
+{
+    ref Node n = store[id];
+    float lx = x, ly = y;
+    n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
+    if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
+        return CursorShape.Default;
+    for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+    {
+        const cc = cursorAtPoint(store, c, lx, ly);
+        if (cc != CursorShape.Default)
+            return cc;
+    }
+    return resolveNodeCursor(n);
+}
+
+private bool deliverWheel(ref NodeStore store, NodeId id, WheelEvent ev) @safe
+{
+    ref Node n = store[id];
+    float lx = ev.x, ly = ev.y;
+    n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
+    if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
+        return false;
+    auto childEv = ev;
+    childEv.x = lx;
+    childEv.y = ly;
+    for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+    {
+        if (deliverWheel(store, c, childEv))
+            return true;
+    }
+    if (n.onWheel !is null && n.onWheel(childEv))
+        return true;
+    return false;
 }
 
 /// Depth-first hit of the deepest node that wants pointer / click input.

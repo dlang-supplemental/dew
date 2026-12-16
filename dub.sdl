@@ -54,3 +54,11 @@ configuration "gpu" {
 		libs "vello_bridge" "pthread" "dl" "m"
 	}
 }
+
+subPackage {
+	name "resample"
+	targetType "library"
+	targetName "dew-resample"
+	importPaths "source"
+	sourceFiles "source/dew/resample.d"
+}

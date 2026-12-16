@@ -87,7 +87,7 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
         break;
     case NodeKind.MeshView:
         if (n.meshPixels.length && n.meshSrcW && n.meshSrcH)
-            list.imageBlit(n.x, n.y, n.w, n.h, n.meshSrcW, n.meshSrcH, n.meshPixels);
+            list.imageBlit(n.x, n.y, n.w, n.h, n.meshSrcW, n.meshSrcH, n.meshPixels, n.imageAlpha);
         else
             list.fillRect(n.x, n.y, n.w, n.h, ColorRgba.rgb(20, 26, 40));
         break;
