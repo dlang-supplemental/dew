@@ -10,6 +10,7 @@ module dew;
 
 public import dew.units;
 public import dew.scale;
+public import dew.render_policy;
 public import dew.arena;
 public import dew.icon;
 public import dew.svg;

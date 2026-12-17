@@ -247,8 +247,10 @@ private:
         const withinSlop = sqrt(dx * dx + dy * dy) < defaultTouchSlop;
         const wantsTap = (n.touchCaps == TouchCapability.None)
             || (n.touchCaps & TouchCapability.Tap) != 0;
+        const bool insideTarget = ev.kind == PointerKind.Mouse
+            && ev.x >= n.x && ev.x <= n.x + n.w && ev.y >= n.y && ev.y <= n.y + n.h;
 
-        if (!wasDragging && withinSlop && wantsTap)
+        if (!wasDragging && wantsTap && (withinSlop || insideTarget))
         {
             if (n.onClick !is null)
             {
@@ -423,9 +425,17 @@ NodeId hitInteractive(ref NodeStore store, NodeId id, float x, float y, PointerE
 }
 
 /// Hit-test window chrome role under `(x, y)` for rimless window hosts (`WM_NCHITTEST`).
-/// Interactive controls always resolve to `HitTestRole.client`.
+/// Interactive controls at any depth always resolve to `HitTestRole.client`.
 HitTestRole hitTestWindowRole(ref NodeStore store, NodeId id, float x, float y) @safe
 {
+    bool hitInteractiveNode;
+    return hitTestWindowRoleImpl(store, id, x, y, hitInteractiveNode);
+}
+
+private HitTestRole hitTestWindowRoleImpl(ref NodeStore store, NodeId id, float x, float y,
+    out bool hitInteractiveNode) @safe
+{
+    hitInteractiveNode = false;
     if (!id.valid)
         return HitTestRole.client;
     ref Node n = store[id];
@@ -434,25 +444,25 @@ HitTestRole hitTestWindowRole(ref NodeStore store, NodeId id, float x, float y) 
     if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
         return HitTestRole.client;
 
+    HitTestRole explicitRole = HitTestRole.client;
     for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
     {
         ref Node cn = store[c];
-        if (lx >= cn.x && lx < cn.x + cn.w && ly >= cn.y && ly < cn.y + cn.h)
+        float clx = lx, cly = ly;
+        cn.transform.inversePoint(clx, cly, cn.x, cn.y, cn.w, cn.h);
+        if (clx >= cn.x && clx < cn.x + cn.w && cly >= cn.y && cly < cn.y + cn.h)
         {
-            const childRole = hitTestWindowRole(store, c, lx, ly);
+            bool childInteractive;
+            const childRole = hitTestWindowRoleImpl(store, c, lx, ly, childInteractive);
             if (childRole != HitTestRole.client)
-                return childRole;
-            const childInteractive = cn.onPointer !is null
-                || cn.onClick !is null
-                || cn.kind == NodeKind.Button
-                || cn.kind == NodeKind.TextField
-                || cn.kind == NodeKind.CheckBox
-                || cn.kind == NodeKind.Canvas
-                || cn.focusable;
+                explicitRole = childRole;
             if (childInteractive)
-                return HitTestRole.client;
+                hitInteractiveNode = true;
         }
     }
+    if (explicitRole != HitTestRole.client)
+        return explicitRole;
+
     const selfInteractive = n.onPointer !is null
         || n.onClick !is null
         || n.kind == NodeKind.Button
@@ -460,7 +470,10 @@ HitTestRole hitTestWindowRole(ref NodeStore store, NodeId id, float x, float y) 
         || n.kind == NodeKind.CheckBox
         || n.kind == NodeKind.Canvas
         || n.focusable;
-    if (selfInteractive && n.hitRole == HitTestRole.client)
+    if (selfInteractive)
+        hitInteractiveNode = true;
+
+    if (hitInteractiveNode)
         return HitTestRole.client;
     return n.hitRole;
 }
@@ -574,4 +587,23 @@ unittest
     assert(router.dispatch(b.store, root.id, touchUp(cx + 20, cy + 20, 2)));
     // Drag button has no onClick — clicks unchanged
     assert(clicks == 1);
+
+    // Nested wrapper HStack inside a windowDragRegion titlebar must yield HitTestRole.client on clickable pill
+    auto bar = HStack(
+        Spacer().windowDragRegion(true).width(40).height(30),
+        HStack(
+            HStack(Text("Classic")).width(60).height(24).onClick(() { clicks++; })
+        ).padding(2).height(28)
+    ).width(200).height(36).windowDragRegion(true);
+    layoutTree(b.store, bar.id, 200, 36);
+    assert(hitTestWindowRole(b.store, bar.id, 15, 15) == HitTestRole.caption);
+    assert(hitTestWindowRole(b.store, bar.id, 55, 15) == HitTestRole.client);
+
+    // Mouse press and small move within button still triggers click on Up
+    auto wideBtn = Button("Wide").width(120).height(30).onClick(() { clicks++; });
+    layoutTree(b.store, wideBtn.id, 120, 30);
+    assert(router.dispatch(b.store, wideBtn.id, mouseDown(10, 15)));
+    assert(router.dispatch(b.store, wideBtn.id, mouseMove(24, 15, true)));
+    assert(router.dispatch(b.store, wideBtn.id, mouseUp(24, 15)));
+    assert(clicks == 2);
 }

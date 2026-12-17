@@ -2,6 +2,7 @@
 module dew.display_list;
 
 import dew.scale;
+import dew.render_policy;
 import dew.units : Transform2D;
 
 enum DrawOp : ubyte
@@ -41,11 +42,59 @@ struct ColorRgba
     }
 }
 
+/// One CSS-style border layer supporting solid or linear-gradient strokes and inset stacking.
+struct BorderLayer
+{
+    float width = 1.0f;
+    ColorRgba color;
+    bool hasGradient;
+    ColorRgba endColor;
+    float angleDeg = 90f;
+    float inset = 0f;
+
+    static BorderLayer solid(ColorRgba c, float width = 1.0f, float inset = 0f) @safe @nogc pure nothrow
+    {
+        return BorderLayer(width, c, false, ColorRgba.init, 90f, inset);
+    }
+
+    static BorderLayer gradient(ColorRgba from, ColorRgba to, float width = 1.0f,
+        float angleDeg = 90f, float inset = 0f) @safe @nogc pure nothrow
+    {
+        return BorderLayer(width, from, true, to, angleDeg, inset);
+    }
+}
+
+/// CSS-style outline drawn outside (or inset via negative offset) the element's border box.
+struct OutlineStyle
+{
+    bool enabled;
+    float width = 1.5f;
+    float offset = 1.5f;
+    ColorRgba color;
+    bool hasGradient;
+    ColorRgba endColor;
+    float angleDeg = 90f;
+
+    static OutlineStyle solid(ColorRgba c, float width = 1.5f, float offset = 1.5f) @safe @nogc pure nothrow
+    {
+        return OutlineStyle(true, width, offset, c, false, ColorRgba.init, 90f);
+    }
+
+    static OutlineStyle gradient(ColorRgba from, ColorRgba to, float width = 1.5f,
+        float offset = 1.5f, float angleDeg = 90f) @safe @nogc pure nothrow
+    {
+        return OutlineStyle(true, width, offset, from, true, to, angleDeg);
+    }
+}
+
 struct DrawCmd
 {
     DrawOp op;
     float x, y, w, h;
     ColorRgba color;
+    ColorRgba color2;
+    float gradAngleDeg = 90f;
+    bool hasGradient = false;
     float fontSize;
     bool bold;
     const(char)[] text;
@@ -64,6 +113,7 @@ struct DrawCmd
 struct DisplayList
 {
     DrawCmd[] cmds;
+    RenderPolicy renderPolicy;
 
     private struct ActiveTransform
     {
@@ -152,6 +202,81 @@ struct DisplayList
     void strokeRoundedRect(float x, float y, float w, float h, float radius, ColorRgba c, float width = 1) @safe nothrow
     {
         strokeRect(x, y, w, h, c, width, radius);
+    }
+
+    void strokeGradientRect(float x, float y, float w, float h, ColorRgba from, ColorRgba to,
+        float angleDeg = 90f, float width = 1, float cornerRadius = 0) @safe nothrow
+    {
+        xformPt(x, y);
+        DrawCmd d;
+        d.op = DrawOp.StrokeRect;
+        d.x = x;
+        d.y = y;
+        d.w = w * xformScaleX();
+        d.h = h * xformScaleY();
+        d.color = from;
+        d.color2 = to;
+        d.gradAngleDeg = angleDeg;
+        d.hasGradient = true;
+        d.param = width * xformScale();
+        d.cornerRadius = cornerRadius * xformScale();
+        cmds ~= d;
+    }
+
+    void fillGradientRoundedRect(float x, float y, float w, float h, float radius,
+        ColorRgba from, ColorRgba to, float angleDeg = 90f) @safe nothrow
+    {
+        xformPt(x, y);
+        DrawCmd d;
+        d.op = DrawOp.FillRoundedRect;
+        d.x = x;
+        d.y = y;
+        d.w = w * xformScaleX();
+        d.h = h * xformScaleY();
+        d.param = radius * xformScale();
+        d.color = from;
+        d.color2 = to;
+        d.gradAngleDeg = angleDeg;
+        d.hasGradient = true;
+        cmds ~= d;
+    }
+
+    void strokeBorder(float x, float y, float w, float h, float radius, BorderLayer layer) @safe nothrow
+    {
+        if (layer.width <= 0 || w <= layer.inset * 2 || h <= layer.inset * 2)
+            return;
+        const bx = x + layer.inset;
+        const by = y + layer.inset;
+        const bw = w - layer.inset * 2;
+        const bh = h - layer.inset * 2;
+        const br = radius - layer.inset > 0 ? radius - layer.inset : 0f;
+        if (layer.hasGradient)
+            strokeGradientRect(bx, by, bw, bh, layer.color, layer.endColor, layer.angleDeg, layer.width, br);
+        else
+            strokeRect(bx, by, bw, bh, layer.color, layer.width, br);
+    }
+
+    void strokeBorders(float x, float y, float w, float h, float radius, const(BorderLayer)[] layers) @safe nothrow
+    {
+        foreach (ref layer; layers)
+            strokeBorder(x, y, w, h, radius, layer);
+    }
+
+    void strokeOutline(float x, float y, float w, float h, float radius, OutlineStyle outline) @safe nothrow
+    {
+        if (!outline.enabled || outline.width <= 0)
+            return;
+        const ox = x - outline.offset;
+        const oy = y - outline.offset;
+        const ow = w + outline.offset * 2;
+        const oh = h + outline.offset * 2;
+        if (ow <= 0 || oh <= 0)
+            return;
+        const orad = radius + outline.offset > 0 ? radius + outline.offset : 0f;
+        if (outline.hasGradient)
+            strokeGradientRect(ox, oy, ow, oh, outline.color, outline.endColor, outline.angleDeg, outline.width, orad);
+        else
+            strokeRect(ox, oy, ow, oh, outline.color, outline.width, orad);
     }
 
     void fillRoundedRect(float x, float y, float w, float h, float radius, ColorRgba c) @safe nothrow
@@ -422,4 +547,30 @@ struct DisplayList
             }
         }
     }
+}
+
+unittest
+{
+    DisplayList list;
+    list.strokeBorders(10, 20, 100, 40, 8, [
+        BorderLayer.solid(ColorRgba.rgb(40, 40, 44), 1f, 0f),
+        BorderLayer.gradient(ColorRgba.rgba(255, 255, 255, 90), ColorRgba.rgba(255, 255, 255, 0), 1f, 90f, 1f),
+    ]);
+    assert(list.cmds.length == 2);
+    assert(!list.cmds[0].hasGradient && list.cmds[0].cornerRadius == 8);
+    assert(list.cmds[1].hasGradient && list.cmds[1].x == 11 && list.cmds[1].w == 98 && list.cmds[1].cornerRadius == 7);
+
+    list.clear();
+    list.strokeOutline(10, 20, 100, 40, 6, OutlineStyle.solid(ColorRgba.rgb(59, 130, 246), 1.5f, 2.0f));
+    assert(list.cmds.length == 1);
+    assert(list.cmds[0].x == 8 && list.cmds[0].y == 18 && list.cmds[0].w == 104 && list.cmds[0].h == 44);
+    assert(list.cmds[0].cornerRadius == 8);
+
+    list.clear();
+    list.strokeOutline(10, 20, 100, 40, 6, OutlineStyle.solid(ColorRgba.rgb(59, 130, 246), 1.5f, -0.5f));
+    assert(list.cmds.length == 1);
+    assert(list.cmds[0].x == 10.5f && list.cmds[0].w == 99 && list.cmds[0].cornerRadius == 5.5f);
+
+    list.applyContentScale(ScaleFactor.uniform(1.5f));
+    assert(list.cmds[0].w > 148 && list.cmds[0].w < 149);
 }

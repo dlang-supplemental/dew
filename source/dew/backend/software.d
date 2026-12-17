@@ -68,13 +68,13 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
             final switch (cmd.op)
             {
             case DrawOp.FillRect:
-                fillRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.color);
+                fillRect(cmd.x, cmd.y, cmd.w, cmd.h, effectiveCmdColor(cmd));
                 break;
             case DrawOp.StrokeRect:
-                strokeRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.color);
+                strokeRect(cmd.x, cmd.y, cmd.w, cmd.h, effectiveCmdColor(cmd));
                 break;
             case DrawOp.FillRoundedRect:
-                fillRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.color);
+                fillRect(cmd.x, cmd.y, cmd.w, cmd.h, effectiveCmdColor(cmd));
                 break;
             case DrawOp.FillCircle:
                 fillCircle(cmd.x, cmd.y, cmd.param, cmd.color);
@@ -170,6 +170,17 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
         w = width;
         h = height;
         return true;
+    }
+
+    private static ColorRgba effectiveCmdColor(const ref DrawCmd cmd) @safe @nogc pure nothrow
+    {
+        if (!cmd.hasGradient)
+            return cmd.color;
+        return ColorRgba(
+            cast(ubyte)((cast(uint) cmd.color.r + cmd.color2.r) / 2),
+            cast(ubyte)((cast(uint) cmd.color.g + cmd.color2.g) / 2),
+            cast(ubyte)((cast(uint) cmd.color.b + cmd.color2.b) / 2),
+            cast(ubyte)((cast(uint) cmd.color.a + cmd.color2.a) / 2));
     }
 
     private void pushClip(int x0, int y0, int x1, int y1) @safe @nogc nothrow

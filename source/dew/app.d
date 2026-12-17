@@ -8,6 +8,7 @@ import dew.display_list;
 import dew.paint_pass;
 import dew.event;
 import dew.scale;
+import dew.render_policy;
 import dew.backend.iface;
 
 /// Owns the retained tree and drives a frame.
@@ -35,6 +36,8 @@ struct App
     RenderBackend backend;
     string title = "dew";
     string versionLabel = import("VERSION");
+    RenderPolicy renderPolicy;
+    ColorRgba windowBackground = ColorRgba.rgb(0, 0, 0);
     /// Captures contacts across frames (multi-touch + drag).
     PointerRouter pointers;
 
@@ -135,6 +138,7 @@ struct App
             contentScale = scaleSource.contentScale();
         layoutTree(ui.store, root, width, height);
         list.clear();
+        list.renderPolicy = renderPolicy;
         paintTree(ui.store, root, list);
         list.applyContentScale(effectiveScale);
         if (backend !is null)
