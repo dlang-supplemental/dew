@@ -63,6 +63,7 @@ enum TouchCapability : uint
 enum float defaultTouchSlop = 8;
 
 alias ClickHandler = void delegate() @safe;
+alias ContextMenuHandler = void delegate(float x, float y) @safe;
 alias PointerHandler = void delegate(PointerEvent ev) @safe;
 
 enum KeyPhase : ubyte

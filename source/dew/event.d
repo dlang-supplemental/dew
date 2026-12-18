@@ -237,6 +237,14 @@ struct PointerRouter
         return deliverWheel(store, root, ev);
     }
 
+    /// Route context menu (right-click or keyboard menu trigger) to deepest `onContextMenu` handler under `(x, y)`.
+    bool dispatchContextMenu(ref NodeStore store, NodeId root, float x, float y) @safe
+    {
+        if (!root.valid)
+            return false;
+        return deliverContextMenu(store, root, x, y, x, y);
+    }
+
 private:
     bool onDown(ref NodeStore store, NodeId root, PointerEvent ev) @safe
     {
@@ -312,7 +320,10 @@ private:
         const bool insideTarget = ev.kind == PointerKind.Mouse
             && ev.x >= n.x && ev.x <= n.x + n.w && ev.y >= n.y && ev.y <= n.y + n.h;
 
-        if (!wasDragging && wantsTap && (withinSlop || insideTarget))
+        const isPrimaryClick = ev.kind != PointerKind.Mouse
+            || ev.button == PointerButton.Left
+            || ev.button == PointerButton.Contact;
+        if (isPrimaryClick && !wasDragging && wantsTap && (withinSlop || insideTarget))
         {
             if (n.onClick !is null)
             {
@@ -452,6 +463,46 @@ private bool deliverWheel(ref NodeStore store, NodeId id, WheelEvent ev) @safe
     }
     if (n.onWheel !is null && n.onWheel(childEv))
         return true;
+    return false;
+}
+
+private bool deliverContextMenu(ref NodeStore store, NodeId id, float x, float y,
+    float rootX, float rootY) @safe
+{
+    if (!id.valid || id.index >= store.length)
+        return false;
+    ref Node n = store[id];
+    float lx = x, ly = y;
+    n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
+    if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
+        return false;
+
+    NodeId[128] stackKids;
+    NodeId[] heapKids;
+    size_t count;
+    for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+    {
+        if (count < stackKids.length)
+            stackKids[count++] = c;
+        else
+        {
+            if (!heapKids.length)
+                heapKids = stackKids[].dup;
+            heapKids ~= c;
+            count++;
+        }
+    }
+    auto kids = heapKids.length ? heapKids : stackKids[0 .. count];
+    foreach_reverse (c; kids)
+    {
+        if (deliverContextMenu(store, c, lx, ly, rootX, rootY))
+            return true;
+    }
+    if (n.onContextMenu !is null)
+    {
+        n.onContextMenu(rootX, rootY);
+        return true;
+    }
     return false;
 }
 
@@ -714,4 +765,30 @@ unittest
     layoutTree(fb.store, root4.id, 200, 100);
     fkRouter.restoreFocus(fb.store, root4.id);
     assert(!fkRouter.focused.valid);
+
+    // Right-click must NEVER trigger onClick, and dispatchContextMenu hits deepest child then bubbles
+    int leftClicks;
+    int parentMenus;
+    int childMenus;
+    float menuX = -1, menuY = -1;
+    UiBuilder cm;
+    beginUi(cm);
+    scope (exit)
+        beginUi(b);
+    auto cmChild = Button("Target").width(80).height(30)
+        .onClick(() { leftClicks++; })
+        .onContextMenu((float x, float y) { childMenus++; menuX = x; menuY = y; });
+    auto cmSibling = Button("Plain").width(80).height(30).onClick(() { leftClicks++; });
+    auto cmRoot = VStack(cmChild, cmSibling).spacing(6).width(200).height(120)
+        .onContextMenu((float x, float y) { parentMenus++; menuX = x; menuY = y; });
+    layoutTree(cm.store, cmRoot.id, 200, 120);
+    PointerRouter cmRouter;
+    assert(cmRouter.dispatch(cm.store, cmRoot.id, mouseDown(20, 10, PointerButton.Right)));
+    assert(cmRouter.dispatch(cm.store, cmRoot.id, mouseUp(20, 10, PointerButton.Right)));
+    assert(leftClicks == 0);
+    assert(cmRouter.dispatchContextMenu(cm.store, cmRoot.id, 20, 10));
+    assert(childMenus == 1 && parentMenus == 0 && menuX == 20 && menuY == 10);
+    // Sibling has no onContextMenu, so it bubbles to cmRoot
+    assert(cmRouter.dispatchContextMenu(cm.store, cmRoot.id, 20, 45));
+    assert(parentMenus == 1 && menuX == 20 && menuY == 45);
 }

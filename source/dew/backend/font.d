@@ -6,7 +6,7 @@
  */
 module dew.backend.font;
 
-import dew.layout : setTextMeasure;
+import dew.layout : setTextMeasure, setTextMeasureWithFont;
 import std.file : exists, read;
 import std.path : buildPath;
 
@@ -176,12 +176,13 @@ const(ubyte)[] uiFontBytes(bool bold = false) @trusted
     return gFontBytes;
 }
 
-/// Wire pure-D TrueType metric measurement into `dew.layout.setTextMeasure`.
+/// Wire pure-D TrueType metric measurement into `dew.layout.setTextMeasure` & `setTextMeasureWithFont`.
 void installUiFontTextMeasure() @trusted
 {
     cast(void) uiFontBytes(false);
     cast(void) uiFontBytes(true);
     setTextMeasure(&measureUiFontText);
+    setTextMeasureWithFont(&measureUiFontTextWithFont);
 }
 
 /// Proportional advance-width measurement backed by parsed `head`/`hhea`/`hmtx`/`cmap` tables.
@@ -189,9 +190,8 @@ float measureUiFontText(const(char)[] text, float fontSize, bool bold) @trusted 
 {
     if (!text.length || fontSize <= 0)
         return 0;
-    const scaleBold = (bold && !gBoldMetrics.ready) ? 1.08f : 1.0f;
     const TtfMetrics* m = (bold && gBoldMetrics.ready) ? &gBoldMetrics : &gRegMetrics;
-    return measureWithMetrics(m, text, fontSize, bold, scaleBold);
+    return measureWithMetrics(m, text, fontSize, bold, 1.0f);
 }
 
 /// Font-family-aware measure helper (checks registered extra families before global fallback).
@@ -223,7 +223,7 @@ float measureUiFontTextWithFont(const(char)[] text, float fontSize, bool bold,
             if (bold && fam.boldMetrics.ready)
                 return measureWithMetrics(&fam.boldMetrics, text, fontSize, true, 1.0f);
             if (fam.regularMetrics.ready)
-                return measureWithMetrics(&fam.regularMetrics, text, fontSize, bold, bold ? 1.06f : 1.0f);
+                return measureWithMetrics(&fam.regularMetrics, text, fontSize, bold, 1.0f);
         }
     }
     return measureUiFontText(text, fontSize, bold);
@@ -470,7 +470,7 @@ private ushort glyphAdvanceUnits(const(TtfMetrics)* m, uint cp) @trusted @nogc n
     else if (m.cmapFmt12Off != 0)
         gid = cmap12Lookup(b, m.cmapFmt12Off, cp);
 
-    if (gid == 0 && cp < 32)
+    if (gid == 0)
         return 0;
     const idx = gid < m.numHMetrics ? gid : cast(uint) (m.numHMetrics - 1);
     const advOff = m.hmtxOff + cast(size_t) idx * 4;
@@ -561,5 +561,17 @@ unittest
     if (bold.length)
     {
         assert(measureUiFontText("Open Browser", 13, true) > 40);
+    }
+    if (reg.length)
+    {
+        installUiFontTextMeasure();
+        import dew.layout : textMeasureWithFont, measureText;
+        assert(textMeasureWithFont !is null);
+        // Unmapped control / missing glyphs must contribute 0 advance (matching Vello renderer)
+        assert(measureUiFontText("\uFFFE", 14, false) == 0);
+        // Without a separate bold font, measurement matches regular advance (no synthetic 1.08x drift)
+        if (!bold.length)
+            assert(measureUiFontText("Hello World", 14, true) == measureUiFontText("Hello World", 14, false));
+        assert(measureText("Hello", 14, false, null) == measureUiFontText("Hello", 14, false));
     }
 }

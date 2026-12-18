@@ -79,6 +79,30 @@ struct Widget
         return this;
     }
 
+    Widget minWidth(Length l) @safe @nogc
+    {
+        n.minWidth = l;
+        return this;
+    }
+
+    Widget minWidth(float px) @safe @nogc
+    {
+        n.minWidth = Length.px(px);
+        return this;
+    }
+
+    Widget minHeight(Length l) @safe @nogc
+    {
+        n.minHeight = l;
+        return this;
+    }
+
+    Widget minHeight(float px) @safe @nogc
+    {
+        n.minHeight = Length.px(px);
+        return this;
+    }
+
     Widget flexGrow(float g) @safe @nogc
     {
         n.flexGrow = g;
@@ -181,6 +205,12 @@ struct Widget
     Widget onClick(ClickHandler h) @safe @nogc
     {
         n.onClick = h;
+        return this;
+    }
+
+    Widget onContextMenu(ContextMenuHandler h) @safe @nogc
+    {
+        n.onContextMenu = h;
         return this;
     }
 

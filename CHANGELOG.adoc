@@ -2,6 +2,14 @@
 
 == 2026-12-18
 
+=== Context menu dispatch, min-size layout bounds, and Vello font measurement alignment (0.1.16)
+
+* Added `ContextMenuHandler`, `Node.onContextMenu`, `Widget.onContextMenu`, and `PointerRouter.dispatchContextMenu(store, root, x, y)` (walking deepest-first and passing root logical coordinates).
+* Fixed `PointerRouter.onUp` so right-click releases never trigger left-click `onClick` handlers.
+* Added `minWidth` / `minHeight` constraints on `Node` / `Widget` and enforced lower bounds in `dew.layout` (`layoutNode`, `layoutChildren`, `measureMainAuto`) even under `flexGrow(1)`.
+* Aligned `dew.backend.font` with Vello glyph shaping: `installUiFontTextMeasure()` now installs `setTextMeasureWithFont(&measureUiFontTextWithFont)`, removes synthetic bold fallback scaling (`1.08x` / `1.06x`), and returns `0` advance for unmapped glyphs (`gid == 0`).
+* Ignored `examples/**/*.{pdb,obj,lib}` build artifacts in `.gitignore`.
+
 === `dew:cache`, `dew:raster`, fast fixed-point resampling, GPU image/stroke parity, and focus fix (0.1.15)
 
 * Added reusable `dew:cache` (`LruCache`, `fastBytesHash64`, `ResampledImageCache`, `VectorSpriteCache`, `TextWrapCache`) and `dew:raster` (CTFE 12-bit gamma LUTs, fast RGBA/BGRA span blenders, scanline rounded rects/gradients, active-edge analytical polygon fill, adaptive Bezier flattener, cached aspect-preserving & tiled `blitImageSurface`) subpackages.

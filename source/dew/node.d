@@ -4,7 +4,7 @@ module dew.node;
 import dew.units;
 import dew.input;
 
-public import dew.input : ClickHandler, PointerHandler, KeyHandler, TextInputHandler, WheelHandler,
+public import dew.input : ClickHandler, ContextMenuHandler, PointerHandler, KeyHandler, TextInputHandler, WheelHandler,
     TouchCapability, PointerEvent, TextInputEvent, WheelEvent, CursorShape;
 public import dew.display_list : ColorRgba;
 public import dew.icon : IconGlyph;
@@ -52,6 +52,8 @@ struct Node
 
     Length width = Length.auto_();
     Length height = Length.auto_();
+    Length minWidth = Length.auto_();
+    Length minHeight = Length.auto_();
     float spacing = 0;
     float padding = 0;
     /// Optional per-axis padding; negative means inherit `padding`.
@@ -90,6 +92,7 @@ struct Node
     /// Placeholder for TextField when `text` is empty.
     const(char)[] placeholder;
     ClickHandler onClick;
+    ContextMenuHandler onContextMenu;
     PointerHandler onPointer;
     KeyHandler onKey;
     TextInputHandler onTextInput;

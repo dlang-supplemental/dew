@@ -135,8 +135,20 @@ private void layoutNode(ref NodeStore store, NodeId id, float x, float y,
 
     if (isNaN(w))
         w = availW;
+    if (!forceW)
+    {
+        const mw = n.minWidth.resolve(availW);
+        if (!isNaN(mw))
+            w = max(w, mw);
+    }
     if (isNaN(h))
         h = measureIntrinsicHeight(store, id, w);
+    if (!forceH)
+    {
+        const mh = n.minHeight.resolve(availH);
+        if (!isNaN(mh))
+            h = max(h, mh);
+    }
 
     n.x = x;
     n.y = y;
@@ -242,13 +254,16 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
     foreach (i; 0 .. count)
     {
         ref Node ch = store[kids[i]];
+        const float minMain = axis == Axis.Horizontal
+            ? ch.minWidth.resolve(innerW)
+            : ch.minHeight.resolve(innerH);
         float main = axis == Axis.Horizontal
             ? ch.width.resolve(innerW)
             : ch.height.resolve(innerH);
         if (isNaN(main))
         {
             if (axis == Axis.Horizontal && ch.flexGrow > 0)
-                main = 0;
+                main = isNaN(minMain) ? 0 : minMain;
             else if (axis == Axis.Vertical && ch.kind == NodeKind.Text && ch.wrap)
             {
                 float crossW = ch.width.resolve(innerW);
@@ -259,6 +274,8 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
             else
                 main = measureMainAuto(store, kids[i], axis);
         }
+        if (!isNaN(minMain))
+            main = max(main, minMain);
         base[i] = main;
         totalFixed += main;
         totalGrow += ch.flexGrow;
@@ -305,6 +322,11 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
             else
                 cross = crossAvail;
         }
+        const float minCross = axis == Axis.Horizontal
+            ? ch.minHeight.resolve(innerH)
+            : ch.minWidth.resolve(innerW);
+        if (!isNaN(minCross))
+            cross = max(cross, minCross);
 
         float cx, cy, cw, chh;
         const scrollOffX = p.kind == NodeKind.ScrollView ? -p.scrollX : 0;
@@ -435,6 +457,7 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
 private float measureMainAuto(ref NodeStore store, NodeId id, Axis axis) @safe nothrow
 {
     ref Node ch = store[id];
+    float res = 0;
     if (ch.kind == NodeKind.Text || ch.kind == NodeKind.Button
         || ch.kind == NodeKind.TextField || ch.kind == NodeKind.CheckBox)
     {
@@ -442,11 +465,12 @@ private float measureMainAuto(ref NodeStore store, NodeId id, Axis axis) @safe n
         {
             auto label = ch.text.length ? ch.text : ch.placeholder;
             if (ch.kind == NodeKind.CheckBox)
-                return measureText(label, ch.fontSize, ch.bold, ch.fontFamily) + ch.padX * 2 + ch.fontSize + 8;
-            return measureText(label, ch.fontSize, ch.bold, ch.fontFamily) + ch.padX * 2
-                + (ch.kind == NodeKind.Button || ch.kind == NodeKind.TextField ? 16 : 0);
+                res = measureText(label, ch.fontSize, ch.bold, ch.fontFamily) + ch.padX * 2 + ch.fontSize + 8;
+            else
+                res = measureText(label, ch.fontSize, ch.bold, ch.fontFamily) + ch.padX * 2
+                    + (ch.kind == NodeKind.Button || ch.kind == NodeKind.TextField ? 16 : 0);
         }
-        if (ch.kind == NodeKind.TextField && ch.multiline)
+        else if (ch.kind == NodeKind.TextField && ch.multiline)
         {
             size_t lines = 1;
             foreach (c; ch.text)
@@ -454,21 +478,22 @@ private float measureMainAuto(ref NodeStore store, NodeId id, Axis axis) @safe n
                     lines++;
             if (!ch.text.length)
                 lines = 3;
-            return lines * ch.fontSize * 1.35f + ch.padY * 2;
+            res = lines * ch.fontSize * 1.35f + ch.padY * 2;
         }
-        return ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padY * 2;
+        else
+            res = ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padY * 2;
     }
-    if (ch.kind == NodeKind.Icon)
-        return ch.iconSize + (axis == Axis.Horizontal ? ch.padX : ch.padY) * 2;
-    if (ch.kind == NodeKind.Spacer)
-        return 0;
-    if (ch.kind == NodeKind.MeshView)
-        return axis == Axis.Horizontal ? 160 : 120;
-    if (ch.kind == NodeKind.Canvas)
-        return axis == Axis.Horizontal ? 320 : 240;
-    if (ch.kind == NodeKind.ScrollView)
-        return 0;
-    if (ch.kind == NodeKind.HStack || ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container)
+    else if (ch.kind == NodeKind.Icon)
+        res = ch.iconSize + (axis == Axis.Horizontal ? ch.padX : ch.padY) * 2;
+    else if (ch.kind == NodeKind.Spacer)
+        res = 0;
+    else if (ch.kind == NodeKind.MeshView)
+        res = axis == Axis.Horizontal ? 160 : 120;
+    else if (ch.kind == NodeKind.Canvas)
+        res = axis == Axis.Horizontal ? 320 : 240;
+    else if (ch.kind == NodeKind.ScrollView)
+        res = 0;
+    else if (ch.kind == NodeKind.HStack || ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container)
     {
         const childAxis = ch.kind == NodeKind.HStack ? Axis.Horizontal : Axis.Vertical;
         const pad = axis == Axis.Horizontal ? ch.padX : ch.padY;
@@ -488,10 +513,14 @@ private float measureMainAuto(ref NodeStore store, NodeId id, Axis axis) @safe n
         }
         const gaps = count > 1 ? ch.spacing * (count - 1) : 0;
         if (axis == childAxis)
-            return sum + gaps + pad * 2;
-        return maxVal + pad * 2;
+            res = sum + gaps + pad * 2;
+        else
+            res = maxVal + pad * 2;
     }
-    return 0;
+    const float minAuto = axis == Axis.Horizontal ? ch.minWidth.resolve(0) : ch.minHeight.resolve(0);
+    if (!isNaN(minAuto))
+        res = max(res, minAuto);
+    return res;
 }
 
 private float justifyStartOffset(JustifyContent j, float free, size_t count, bool growing) @safe @nogc pure nothrow
@@ -648,4 +677,32 @@ unittest
 
     layoutTree(store, row, 500, 100);
     assert(store[col].h == 100);
+}
+
+unittest
+{
+    // minWidth / minHeight are enforced even with flexGrow(1) in a cramped container
+    NodeStore store;
+    Node rowN;
+    rowN.kind = NodeKind.HStack;
+    rowN.width = Length.px(200);
+    rowN.height = Length.px(40);
+    rowN.spacing = 6;
+    auto row = store.alloc(rowN);
+
+    Node b1, b2, b3;
+    b1.kind = NodeKind.Button; b1.flexGrow = 1; b1.minWidth = Length.px(105); b1.height = Length.px(28);
+    b2.kind = NodeKind.Button; b2.flexGrow = 1; b2.minWidth = Length.px(80); b2.height = Length.px(28);
+    b3.kind = NodeKind.Button; b3.flexGrow = 1; b3.minWidth = Length.px(80); b3.height = Length.px(28);
+    auto id1 = store.alloc(b1);
+    auto id2 = store.alloc(b2);
+    auto id3 = store.alloc(b3);
+    store.appendChild(row, id1);
+    store.appendChild(row, id2);
+    store.appendChild(row, id3);
+
+    layoutTree(store, row, 200, 40);
+    assert(store[id1].w >= 105f);
+    assert(store[id2].w >= 80f);
+    assert(store[id3].w >= 80f);
 }
