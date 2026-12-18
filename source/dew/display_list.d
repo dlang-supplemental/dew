@@ -3,6 +3,7 @@ module dew.display_list;
 
 import dew.scale;
 import dew.render_policy;
+import dew.resample : ImageFit;
 import dew.units : Transform2D;
 
 enum DrawOp : ubyte
@@ -106,6 +107,10 @@ struct DrawCmd
     float c1x = 0, c1y = 0, c2x = 0, c2y = 0;
     float alpha = 1.0f;
     bool roundCap = true;
+    ImageFit imageFit = ImageFit.stretch;
+    float imageAlignX = 0.5f;
+    float imageAlignY = 0.5f;
+    float imageTileScale = 1.0f;
     uint srcW, srcH;
     const(ubyte)[] pixels;
 }
@@ -114,6 +119,8 @@ struct DisplayList
 {
     DrawCmd[] cmds;
     RenderPolicy renderPolicy;
+    ColorRgba clearColor = ColorRgba(30, 30, 36, 255);
+    bool hasClearColor = false;
 
     private struct ActiveTransform
     {
@@ -124,9 +131,10 @@ struct DisplayList
     private ActiveTransform[16] transformStack;
     private size_t transformDepth;
 
-    void clear() @safe nothrow
+    void clear() @trusted nothrow
     {
         cmds.length = 0;
+        cmds.assumeSafeAppend();
         transformDepth = 0;
     }
 
@@ -451,7 +459,9 @@ struct DisplayList
 
     /// RGBA8 unpremultiplied, row-major `srcW * srcH * 4` bytes.
     void imageBlit(float x, float y, float dstW, float dstH,
-        uint srcW, uint srcH, const(ubyte)[] pixels, float alpha = 1.0f) @safe nothrow
+        uint srcW, uint srcH, const(ubyte)[] pixels, float alpha = 1.0f,
+        ImageFit fit = ImageFit.stretch, float alignX = 0.5f, float alignY = 0.5f,
+        float tileScale = 1.0f, float cornerRadius = 0.0f) @safe nothrow
     {
         xformPt(x, y);
         DrawCmd d;
@@ -464,6 +474,11 @@ struct DisplayList
         d.srcH = srcH;
         d.pixels = pixels;
         d.alpha = alpha;
+        d.imageFit = fit;
+        d.imageAlignX = alignX;
+        d.imageAlignY = alignY;
+        d.imageTileScale = tileScale * xformScale();
+        d.cornerRadius = cornerRadius * xformScale();
         cmds ~= d;
     }
     /// Multiply geometry into physical pixels using `scale` (no-op when identity).
@@ -491,8 +506,10 @@ struct DisplayList
                 d.h *= sy;
                 if (d.op == DrawOp.StrokeRect || d.op == DrawOp.FillRoundedRect)
                     d.param *= sAvg;
-                if (d.op == DrawOp.StrokeRect)
+                if (d.op == DrawOp.StrokeRect || d.op == DrawOp.ImageBlit)
                     d.cornerRadius *= sAvg;
+                if (d.op == DrawOp.ImageBlit)
+                    d.imageTileScale *= sAvg;
                 break;
             case DrawOp.FillCircle:
                 d.x *= sx;

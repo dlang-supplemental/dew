@@ -38,6 +38,9 @@ struct PointerRouter
     NodeId focused;
     /// Logical focus key preserved across `NodeStore.clear()` rebuilds.
     string focusedKey;
+    private NodeKind _fallbackKind;
+    private bool _fallbackFocusable;
+    private ulong _fallbackSig;
     KeyHandler onKey;
     /// De-facto back/forward navigation handler (mouse X1/X2, Alt+Left/Right, BrowserBack/Forward).
     NavHandler onNavigate;
@@ -48,27 +51,86 @@ struct PointerRouter
             s = ActivePointer.init;
         focused = NodeId.init;
         focusedKey = null;
+        _fallbackKind = NodeKind.init;
+        _fallbackFocusable = false;
+        _fallbackSig = 0;
     }
 
-    /// Re-bind `focused` by `focusedKey` after a `NodeStore` rebuild.
+    private static ulong nodeSigHash(ref const NodeStore store, NodeId id) @safe @nogc nothrow
+    {
+        if (!id.valid || id.index >= store.length)
+            return 0;
+        enum ulong prime = 0x100000001b3UL;
+        ulong h = 0xcbf29ce484222325UL;
+        void mixStr(const(char)[] s) @safe @nogc nothrow
+        {
+            foreach (c; s)
+            {
+                h ^= cast(ubyte) c;
+                h *= prime;
+            }
+            h ^= 0xff;
+            h *= prime;
+        }
+        const n = store.nodes[id.index];
+        h ^= cast(ulong) n.kind;
+        h *= prime;
+        mixStr(n.text);
+        mixStr(n.placeholder);
+        for (NodeId c = n.firstChild; c.valid && c.index < store.length; c = store.nodes[c.index].nextSibling)
+        {
+            const cn = store.nodes[c.index];
+            mixStr(cn.text);
+            for (NodeId gc = cn.firstChild; gc.valid && gc.index < store.length; gc = store.nodes[gc.index].nextSibling)
+                mixStr(store.nodes[gc.index].text);
+        }
+        return h;
+    }
+
+    /// Re-bind `focused` by `focusedKey` (or structural node signature) after a `NodeStore` rebuild.
     void restoreFocus(ref NodeStore store, NodeId root) @safe nothrow
     {
-        if (!focusedKey.length || !root.valid)
-            return;
-        auto found = findByFocusKey(store, root, focusedKey);
-        if (found.valid)
-            focused = found;
-        else
+        if (!root.valid)
+        {
             focused = NodeId.init;
+            return;
+        }
+        if (focusedKey.length)
+        {
+            auto found = findByFocusKey(store, root, focusedKey);
+            focused = found.valid ? found : NodeId.init;
+            return;
+        }
+        if (focused.valid && focused.index < store.length)
+        {
+            const ref cur = store.nodes[focused.index];
+            if (cur.kind == _fallbackKind && cur.focusable == _fallbackFocusable
+                && nodeSigHash(store, focused) == _fallbackSig)
+                return;
+        }
+        focused = NodeId.init;
     }
 
     void setFocus(ref NodeStore store, NodeId id) @safe nothrow
     {
         focused = id;
         if (id.valid && id.index < store.length && store[id].focusKey.length)
+        {
             focusedKey = store[id].focusKey.idup;
-        else
+            _fallbackSig = 0;
+        }
+        else if (id.valid && id.index < store.length)
+        {
             focusedKey = null;
+            _fallbackKind = store[id].kind;
+            _fallbackFocusable = store[id].focusable;
+            _fallbackSig = nodeSigHash(store, id);
+        }
+        else
+        {
+            focusedKey = null;
+            _fallbackSig = 0;
+        }
     }
 
     /// Query active mouse cursor shape (captured drag target overrides hover).
@@ -590,7 +652,7 @@ unittest
 
     // Nested wrapper HStack inside a windowDragRegion titlebar must yield HitTestRole.client on clickable pill
     auto bar = HStack(
-        Spacer().windowDragRegion(true).width(40).height(30),
+        Spacer().windowDragRegion(true).width(40).height(30).flexGrow(0),
         HStack(
             HStack(Text("Classic")).width(60).height(24).onClick(() { clicks++; })
         ).padding(2).height(28)
@@ -606,4 +668,50 @@ unittest
     assert(router.dispatch(b.store, wideBtn.id, mouseMove(24, 15, true)));
     assert(router.dispatch(b.store, wideBtn.id, mouseUp(24, 15)));
     assert(clicks == 2);
+
+    // Focus key preservation across node-index reorder & clearing unkeyed stale focus
+    PointerRouter fkRouter;
+    UiBuilder fb;
+    beginUi(fb);
+    scope (exit)
+        beginUi(b);
+    auto navA = Button("A").focusKey("nav:a").width(80).height(24);
+    auto navB = Button("B").focusKey("nav:b").width(80).height(24);
+    auto root1 = VStack(navA, navB).width(200).height(100);
+    layoutTree(fb.store, root1.id, 200, 100);
+    assert(fkRouter.dispatch(fb.store, root1.id, mouseDown(10, 30))); // hits navB
+    assert(fkRouter.focused == navB.id && fkRouter.focusedKey == "nav:b");
+
+    // Rebuild with extra leading nodes shifting indices
+    fb.store.clear();
+    beginUi(fb);
+    auto extra = Text("Page header").width(180).height(40);
+    auto navA2 = Button("A").focusKey("nav:a").width(80).height(24);
+    auto navB2 = Button("B").focusKey("nav:b").width(80).height(24);
+    auto root2 = VStack(extra, navA2, navB2).width(200).height(120);
+    layoutTree(fb.store, root2.id, 200, 120);
+    fkRouter.restoreFocus(fb.store, root2.id);
+    assert(fkRouter.focused == navB2.id);
+
+    // Unkeyed focus must clear when rebuild puts a different control at the same index
+    fb.store.clear();
+    beginUi(fb);
+    auto uA = Button("UA").width(80).height(24);
+    auto uB = Button("UB").width(80).height(24);
+    auto root3 = VStack(uA, uB).width(200).height(100);
+    layoutTree(fb.store, root3.id, 200, 100);
+    assert(fkRouter.dispatch(fb.store, root3.id, mouseDown(10, 10))); // hits uA (no focusKey)
+    assert(fkRouter.focused.valid && !fkRouter.focusedKey.length);
+    // Identical rebuild keeps unkeyed focus
+    fkRouter.restoreFocus(fb.store, root3.id);
+    assert(fkRouter.focused == uA.id);
+    // Shifted/different control at same index clears stale focus cleanly
+    fb.store.clear();
+    beginUi(fb);
+    auto uOther = Button("Tool status").width(80).height(24);
+    auto uFiller = Button("UA").width(80).height(24);
+    auto root4 = VStack(uOther, uFiller).width(200).height(100);
+    layoutTree(fb.store, root4.id, 200, 100);
+    fkRouter.restoreFocus(fb.store, root4.id);
+    assert(!fkRouter.focused.valid);
 }

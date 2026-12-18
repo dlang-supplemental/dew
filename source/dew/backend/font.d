@@ -33,6 +33,101 @@ private __gshared uint gBoldFontIndex;
 private __gshared bool gTriedBoldLoad;
 private __gshared TtfMetrics gBoldMetrics;
 
+private struct RegisteredFontFamily
+{
+    string key;
+    ubyte[] regularBytes;
+    uint regularIndex;
+    TtfMetrics regularMetrics;
+    ubyte[] boldBytes;
+    uint boldIndex;
+    TtfMetrics boldMetrics;
+}
+
+private __gshared RegisteredFontFamily[] gExtraFamilies;
+
+private string asciiLowerKey(const(char)[] s) @trusted
+{
+    char[] outBuf = new char[s.length];
+    foreach (i, c; s)
+        outBuf[i] = (c >= 'A' && c <= 'Z') ? cast(char)(c + 32) : c;
+    return cast(string) outBuf;
+}
+
+/// Register a named UI font family (e.g. `"Google Sans"`, `"Segoe UI"`) for GPU text rendering
+/// and metric lookup without disturbing the global default.
+void registerUiFontFamily(const(char)[] family, const(ubyte)[] regularBytes,
+    uint regularIndex = 0, const(ubyte)[] boldBytes = null, uint boldIndex = 0) @trusted
+{
+    if (!family.length || !regularBytes.length)
+        return;
+    const key = asciiLowerKey(family);
+    foreach (ref fam; gExtraFamilies)
+    {
+        if (fam.key == key)
+        {
+            fam.regularBytes = regularBytes.dup;
+            fam.regularIndex = regularIndex;
+            parseTtfMetrics(fam.regularBytes, fam.regularMetrics);
+            if (boldBytes.length)
+            {
+                fam.boldBytes = boldBytes.dup;
+                fam.boldIndex = boldIndex;
+                parseTtfMetrics(fam.boldBytes, fam.boldMetrics);
+            }
+            return;
+        }
+    }
+    RegisteredFontFamily entry;
+    entry.key = key;
+    entry.regularBytes = regularBytes.dup;
+    entry.regularIndex = regularIndex;
+    parseTtfMetrics(entry.regularBytes, entry.regularMetrics);
+    if (boldBytes.length)
+    {
+        entry.boldBytes = boldBytes.dup;
+        entry.boldIndex = boldIndex;
+        parseTtfMetrics(entry.boldBytes, entry.boldMetrics);
+    }
+    gExtraFamilies ~= entry;
+}
+
+/// Look up font bytes for `family` (falling back to the global UI font if unregistered).
+const(ubyte)[] uiFontBytesForFamily(const(char)[] family, bool bold = false, out uint fontIndex) @trusted
+{
+    if (family.length)
+    {
+        foreach (ref fam; gExtraFamilies)
+        {
+            if (fam.key.length != family.length)
+                continue;
+            bool eq = true;
+            foreach (i; 0 .. family.length)
+            {
+                char c = family[i];
+                if (c >= 'A' && c <= 'Z')
+                    c = cast(char)(c + 32);
+                if (c != fam.key[i])
+                {
+                    eq = false;
+                    break;
+                }
+            }
+            if (!eq)
+                continue;
+            if (bold && fam.boldBytes.length)
+            {
+                fontIndex = fam.boldIndex;
+                return fam.boldBytes;
+            }
+            fontIndex = fam.regularIndex;
+            return fam.regularBytes;
+        }
+    }
+    fontIndex = uiFontIndex(bold);
+    return uiFontBytes(bold);
+}
+
 /// Replace the regular (or bold) UI font blob (TrueType/OpenType). Copied into owned storage.
 void setUiFont(const(ubyte)[] bytes, uint fontIndex = 0, bool bold = false) @trusted
 {
@@ -96,6 +191,47 @@ float measureUiFontText(const(char)[] text, float fontSize, bool bold) @trusted 
         return 0;
     const scaleBold = (bold && !gBoldMetrics.ready) ? 1.08f : 1.0f;
     const TtfMetrics* m = (bold && gBoldMetrics.ready) ? &gBoldMetrics : &gRegMetrics;
+    return measureWithMetrics(m, text, fontSize, bold, scaleBold);
+}
+
+/// Font-family-aware measure helper (checks registered extra families before global fallback).
+float measureUiFontTextWithFont(const(char)[] text, float fontSize, bool bold,
+    const(char)[] fontFamily) @trusted @nogc nothrow
+{
+    if (!text.length || fontSize <= 0)
+        return 0;
+    if (fontFamily.length)
+    {
+        foreach (ref fam; gExtraFamilies)
+        {
+            if (fam.key.length != fontFamily.length)
+                continue;
+            bool eq = true;
+            foreach (i; 0 .. fontFamily.length)
+            {
+                char c = fontFamily[i];
+                if (c >= 'A' && c <= 'Z')
+                    c = cast(char)(c + 32);
+                if (c != fam.key[i])
+                {
+                    eq = false;
+                    break;
+                }
+            }
+            if (!eq)
+                continue;
+            if (bold && fam.boldMetrics.ready)
+                return measureWithMetrics(&fam.boldMetrics, text, fontSize, true, 1.0f);
+            if (fam.regularMetrics.ready)
+                return measureWithMetrics(&fam.regularMetrics, text, fontSize, bold, bold ? 1.06f : 1.0f);
+        }
+    }
+    return measureUiFontText(text, fontSize, bold);
+}
+
+private float measureWithMetrics(const TtfMetrics* m, const(char)[] text,
+    float fontSize, bool bold, float scaleBold) @trusted @nogc nothrow
+{
     if (!m.ready || m.unitsPerEm == 0)
         return text.length * fontSize * (bold ? 0.58f : 0.53f);
 

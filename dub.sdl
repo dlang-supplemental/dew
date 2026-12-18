@@ -3,7 +3,7 @@ description "Modern retained-mode GUI for D: typed DSL, CTFE markup, flex layout
 authors "amdphreak"
 copyright "Copyright © 2026, dlang-supplemental contributors"
 license "BSL-1.0"
-version "0.1.14"
+version "0.1.15"
 # Keep in sync with VERSION / DEW_VERSION / git tag vX.Y.Z.
 
 targetType "library"
@@ -35,24 +35,24 @@ configuration "headless" {
 	versions "DewHeadless"
 }
 
-# GPU hosts require vello-d 0.1.4 or newer. Release vello-d 0.1.4 before this
+# GPU hosts require vello-d 0.1.5 or newer. Release vello-d 0.1.5 before this
 # Dew manifest so consumers can resolve every configuration from the registry.
 configuration "gpu" {
 	targetType "library"
 	importPaths "source"
 	sourcePaths "source"
 	stringImportPaths "."
-	dependency "vello-d" version="~>0.1.4"
+	dependency "vello-d" version="~>0.1.5"
 	dependency "bindbc-wgpu" version="~>0.27.0"
-	# Re-export bridge link flags so GPU hosts (executables) pick up vello_bridge.
-	platform "windows" {
-		lflags "/LIBPATH:$PACKAGE_DIR/../vello-d/vello_bridge/target/release"
-		libs "vello_bridge" "advapi32" "userenv" "ws2_32" "bcrypt" "ntdll" "kernel32" "shell32" "ole32"
-	}
-	platform "posix" {
-		lflags "-L$PACKAGE_DIR/../vello-d/vello_bridge/target/release"
-		libs "vello_bridge" "pthread" "dl" "m"
-	}
+}
+
+subPackage {
+	name "cache"
+	targetType "library"
+	targetName "dew-cache"
+	importPaths "source"
+	sourcePaths "source/dew/cache.d"
+	sourceFiles "source/dew/cache.d"
 }
 
 subPackage {
@@ -60,5 +60,15 @@ subPackage {
 	targetType "library"
 	targetName "dew-resample"
 	importPaths "source"
+	sourcePaths "source/dew/resample.d"
 	sourceFiles "source/dew/resample.d"
+}
+
+subPackage {
+	name "raster"
+	targetType "library"
+	targetName "dew-raster"
+	importPaths "source"
+	sourcePaths "source/dew/raster.d"
+	sourceFiles "source/dew/cache.d" "source/dew/resample.d" "source/dew/raster.d"
 }

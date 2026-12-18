@@ -3,13 +3,12 @@ module dew.node;
 
 import dew.units;
 import dew.input;
-import dew.display_list : ColorRgba;
-import dew.icon : IconGlyph;
 
 public import dew.input : ClickHandler, PointerHandler, KeyHandler, TextInputHandler, WheelHandler,
     TouchCapability, PointerEvent, TextInputEvent, WheelEvent, CursorShape;
 public import dew.display_list : ColorRgba;
 public import dew.icon : IconGlyph;
+public import dew.resample : ImageFit;
 
 enum NodeKind : ubyte
 {
@@ -48,6 +47,7 @@ struct Node
     NodeKind kind;
     NodeId parent;
     NodeId firstChild;
+    NodeId lastChild;
     NodeId nextSibling;
 
     Length width = Length.auto_();
@@ -114,11 +114,17 @@ struct Node
     /// Clip children to the node's box when painting (ScrollView defaults on).
     bool clipContent;
 
-    /// MeshView: RGBA8 buffer composited via ImageBlit (may be null / empty).
+    /// MeshView / background image: RGBA8 buffer composited via ImageBlit.
     const(ubyte)[] meshPixels;
     uint meshSrcW;
     uint meshSrcH;
     float imageAlpha = 1.0f;
+    ImageFit imageFit = ImageFit.stretch;
+    float imageAlignX = 0.5f;
+    float imageAlignY = 0.5f;
+    float imageTileScale = 1.0f;
+    /// Enable middle-click autoscroll mode on ScrollView containers.
+    bool middleClickScroll = false;
 
     /// Optional solid fill / foreground text color override (Canvas / sticky note surfaces).
     bool fillBackground;
@@ -165,12 +171,21 @@ struct NodeStore
         if (!nodes[parent.index].firstChild.valid)
         {
             nodes[parent.index].firstChild = child;
+            nodes[parent.index].lastChild = child;
+            return;
+        }
+        auto tail = nodes[parent.index].lastChild;
+        if (tail.valid)
+        {
+            nodes[tail.index].nextSibling = child;
+            nodes[parent.index].lastChild = child;
             return;
         }
         auto cur = nodes[parent.index].firstChild;
         while (nodes[cur.index].nextSibling.valid)
             cur = nodes[cur.index].nextSibling;
         nodes[cur.index].nextSibling = child;
+        nodes[parent.index].lastChild = child;
     }
 
     size_t length() const @safe @nogc pure nothrow
@@ -178,8 +193,9 @@ struct NodeStore
         return nodes.length;
     }
 
-    void clear() @safe nothrow
+    void clear() @trusted nothrow
     {
         nodes.length = 0;
+        nodes.assumeSafeAppend();
     }
 }

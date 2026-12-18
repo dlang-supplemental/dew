@@ -1,22 +1,27 @@
 /**
  * Primary 2D GPU backend — Vello via `vello-d`.
  *
- * Emits fills/strokes/paths/glyphs into a Vello scene and presents to a
- * platform surface (HWND / X11 / Wayland).
+ * Emits fills/strokes/paths/glyphs/rounded-gradients/tiled-images into a Vello scene
+ * and presents to a platform surface (HWND / X11 / Wayland) with screenshot readback.
  */
 module dew.backend.vello_backend;
 
 import dew.backend.iface;
 import dew.backend.font;
 import dew.display_list;
+import dew.render_policy;
+import dew.screenshot : ScreenshotBackend;
+import std.math : cos, fabs, sin, PI;
 
 version (DewHeadless)
 {
-    final class VelloRenderBackend : RenderBackend
+    final class VelloRenderBackend : RenderBackend, ScreenshotBackend
     {
+        ColorRgba clearColor = ColorRgba(30, 30, 36, 255);
         override void resize(uint, uint) @safe {}
         override void present(ref DisplayList, uint, uint) @safe {}
         override void shutdown() @safe {}
+        override bool captureRgba(out ubyte[], out uint, out uint) @safe { return false; }
         void attach(void*, void*, uint, uint, int = 0) @safe {}
         void attachX11(void*, ulong, int, uint, uint, int = 0) @safe {}
         void attachWayland(void*, void*, uint, uint, int = 0) @safe {}
@@ -29,13 +34,15 @@ else
     import vello;
     import vello.bindings : VelloBackendId = VelloBackend;
 
-    /// GPU 2D presenter backed by Vello.
-    final class VelloRenderBackend : RenderBackend
+    /// GPU 2D presenter backed by Vello with Vulkan/DX12 swapchain & readback support.
+    final class VelloRenderBackend : RenderBackend, ScreenshotBackend
     {
         private Context ctx;
         private Scene scene;
+        private DisplayList lastList;
         private uint width, height;
         private bool ready;
+        ColorRgba clearColor = ColorRgba(30, 30, 36, 255);
 
         void attach(void* hwnd, void* hinstance, uint w, uint h,
             VelloBackendId backend = VelloBackendId.All) @trusted
@@ -92,75 +99,148 @@ else
                 return;
             if (w != width || h != height)
                 resize(w, h);
+            lastList.clear();
+            lastList.renderPolicy = list.renderPolicy;
+            lastList.clearColor = list.clearColor;
+            lastList.hasClearColor = list.hasClearColor;
+            lastList.cmds ~= list.cmds;
+
+            ColorRgba bg = list.hasClearColor ? list.clearColor : clearColor;
+            recordScene(list);
+            ctx.render(scene, bg.r, bg.g, bg.b, 255);
+        }
+
+        override bool captureRgba(out ubyte[] rgba, out uint w, out uint h) @trusted
+        {
+            if (!ready || ctx is null || scene is null || width == 0 || height == 0)
+                return false;
+            w = width;
+            h = height;
+            rgba = new ubyte[cast(size_t) w * h * 4];
+            ColorRgba bg = lastList.hasClearColor ? lastList.clearColor : clearColor;
+            recordScene(lastList);
+            return ctx.captureRgba(scene, bg.r, bg.g, bg.b, 255, rgba);
+        }
+
+        override void shutdown() @trusted
+        {
+            scene = null;
+            ctx = null;
+            lastList.clear();
+            ready = false;
+        }
+
+        private static void gradEndpoints(float x, float y, float w, float h, float angleDeg,
+            out double x0, out double y0, out double x1, out double y1) @safe @nogc pure nothrow
+        {
+            const double rad = angleDeg * (PI / 180.0);
+            const double dx = sin(rad);
+            const double dy = -cos(rad);
+            const double cx = x + w * 0.5;
+            const double cy = y + h * 0.5;
+            const double span = (fabs(dx) * w + fabs(dy) * h) * 0.5;
+            x0 = cx - dx * span;
+            y0 = cy - dy * span;
+            x1 = cx + dx * span;
+            y1 = cy + dy * span;
+        }
+
+        private void recordScene(ref DisplayList list) @trusted
+        {
             scene.reset();
-            scene.clear(Color(0.12f, 0.12f, 0.14f, 1.0f));
-            auto fontReg = uiFontBytes(false);
-            const fontRegIdx = uiFontIndex(false);
-            auto fontBold = uiFontBytes(true);
-            const fontBoldIdx = uiFontIndex(true);
+            const VelloImageQuality iq = list.renderPolicy.vectorSmoothing == VectorSmoothingMode.linearAA
+                ? VelloImageQuality.high
+                : (list.renderPolicy.vectorSmoothing == VectorSmoothingMode.crisp
+                    ? VelloImageQuality.low
+                    : VelloImageQuality.medium);
+
             foreach (ref cmd; list.cmds)
             {
                 final switch (cmd.op)
                 {
                 case DrawOp.FillRect:
-                    scene.fillRect(cmd.x, cmd.y, cmd.w, cmd.h,
-                        cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    if (cmd.hasGradient)
+                    {
+                        double x0, y0, x1, y1;
+                        gradEndpoints(cmd.x, cmd.y, cmd.w, cmd.h, cmd.gradAngleDeg, x0, y0, x1, y1);
+                        scene.fillLinearRect(cmd.x, cmd.y, cmd.w, cmd.h, x0, y0, x1, y1,
+                            cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
+                            cmd.color2.r, cmd.color2.g, cmd.color2.b, cmd.color2.a);
+                    }
+                    else
+                    {
+                        scene.fillRect(cmd.x, cmd.y, cmd.w, cmd.h,
+                            cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    }
                     break;
                 case DrawOp.StrokeRect:
-                    const sw = cmd.param > 0 ? cmd.param : 1;
-                    scene.strokeRect(cmd.x, cmd.y, cmd.w, cmd.h, sw,
-                        cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    {
+                        const sw = cmd.param > 0 ? cmd.param : 1;
+                        if (cmd.hasGradient)
+                        {
+                            double x0, y0, x1, y1;
+                            gradEndpoints(cmd.x, cmd.y, cmd.w, cmd.h, cmd.gradAngleDeg, x0, y0, x1, y1);
+                            scene.strokeLinearRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h,
+                                cmd.cornerRadius, sw, x0, y0, x1, y1,
+                                cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
+                                cmd.color2.r, cmd.color2.g, cmd.color2.b, cmd.color2.a);
+                        }
+                        else if (cmd.cornerRadius > 0.0f)
+                        {
+                            scene.strokeRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.cornerRadius, sw,
+                                cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                        }
+                        else
+                        {
+                            scene.strokeRect(cmd.x, cmd.y, cmd.w, cmd.h, sw,
+                                cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                        }
+                    }
                     break;
                 case DrawOp.FillRoundedRect:
-                    scene.fillRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
-                        cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    if (cmd.hasGradient)
+                    {
+                        double x0, y0, x1, y1;
+                        gradEndpoints(cmd.x, cmd.y, cmd.w, cmd.h, cmd.gradAngleDeg, x0, y0, x1, y1);
+                        scene.fillLinearRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
+                            x0, y0, x1, y1,
+                            cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
+                            cmd.color2.r, cmd.color2.g, cmd.color2.b, cmd.color2.a);
+                    }
+                    else
+                    {
+                        scene.fillRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
+                            cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    }
                     break;
                 case DrawOp.FillCircle:
                     scene.fillCircle(cmd.x, cmd.y, cmd.param,
                         cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
                     break;
                 case DrawOp.StrokeCircle:
-                    {
-                        import std.math : cos, sin;
-
-                        enum segs = 24;
-                        scene.beginPath();
-                        foreach (i; 0 .. segs)
-                        {
-                            const a = i * 6.2831853f / segs;
-                            const px = cmd.x + cos(a) * cmd.w;
-                            const py = cmd.y + sin(a) * cmd.w;
-                            if (i == 0)
-                                scene.moveTo(px, py);
-                            else
-                                scene.lineTo(px, py);
-                        }
-                        scene.closePath();
-                        scene.strokePath(cmd.param > 0 ? cmd.param : 1,
-                            cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
-                    }
+                    scene.strokeCircle(cmd.x, cmd.y, cmd.w, cmd.param > 0 ? cmd.param : 1,
+                        cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
                     break;
                 case DrawOp.Line:
-                    scene.beginPath();
-                    scene.moveTo(cmd.x, cmd.y);
-                    scene.lineTo(cmd.w, cmd.h);
-                    scene.strokePath(cmd.param > 0 ? cmd.param : 1,
+                    scene.strokeLine(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param > 0 ? cmd.param : 1,
                         cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
                     break;
                 case DrawOp.TextRun:
-                    auto font = cmd.bold ? fontBold : fontReg;
-                    const fontIdx = cmd.bold ? fontBoldIdx : fontRegIdx;
-                    if (font.length && cmd.text.length)
                     {
-                        scene.drawText(font, fontIdx, cmd.fontSize,
-                            cmd.x, cmd.y, cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
-                            cmd.text);
-                    }
-                    else
-                    {
-                        auto tw = cmd.text.length * cmd.fontSize * 0.5;
-                        scene.fillRect(cmd.x, cmd.y - cmd.fontSize * 0.8, tw, cmd.fontSize * 0.12,
-                            cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                        uint fontIdx = 0;
+                        auto font = uiFontBytesForFamily(cmd.fontFamily, cmd.bold, fontIdx);
+                        if (font.length && cmd.text.length)
+                        {
+                            scene.drawText(font, fontIdx, cmd.fontSize,
+                                cmd.x, cmd.y, cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
+                                cmd.text);
+                        }
+                        else if (cmd.text.length)
+                        {
+                            auto tw = cmd.text.length * cmd.fontSize * 0.5;
+                            scene.fillRect(cmd.x, cmd.y - cmd.fontSize * 0.8, tw, cmd.fontSize * 0.12,
+                                cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                        }
                     }
                     break;
                 case DrawOp.ClipPush:
@@ -191,24 +271,23 @@ else
                     scene.fillPath(cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
                     break;
                 case DrawOp.PathStroke:
-                    scene.strokePath(cmd.param > 0 ? cmd.param : 1,
+                    scene.strokePathEx(cmd.param > 0 ? cmd.param : 1,
+                        cmd.roundCap ? VelloStrokeCap.round : VelloStrokeCap.butt,
+                        cmd.roundCap ? VelloStrokeJoin.round : VelloStrokeJoin.miter,
                         cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
                     break;
                 case DrawOp.ImageBlit:
                     if (cmd.pixels.length && cmd.srcW && cmd.srcH)
-                        scene.drawImage(cmd.x, cmd.y, cmd.w, cmd.h,
-                            cmd.srcW, cmd.srcH, cmd.pixels);
+                    {
+                        scene.drawImageEx(cmd.x, cmd.y, cmd.w, cmd.h,
+                            cmd.srcW, cmd.srcH, cmd.pixels, cmd.alpha,
+                            cast(VelloImageFit) cmd.imageFit,
+                            cmd.imageAlignX, cmd.imageAlignY,
+                            cmd.imageTileScale, iq, cmd.cornerRadius);
+                    }
                     break;
                 }
             }
-            ctx.render(scene);
-        }
-
-        override void shutdown() @trusted
-        {
-            scene = null;
-            ctx = null;
-            ready = false;
         }
     }
 

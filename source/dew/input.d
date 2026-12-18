@@ -118,6 +118,10 @@ enum CursorShape : ubyte
     ResizeNS,
     Grab,
     Grabbing,
+    ScrollAll,
+    ScrollNS,
+    ScrollN,
+    ScrollS,
 }
 
 TextInputEvent textInput(string text) @safe pure nothrow

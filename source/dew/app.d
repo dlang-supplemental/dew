@@ -139,6 +139,8 @@ struct App
         layoutTree(ui.store, root, width, height);
         list.clear();
         list.renderPolicy = renderPolicy;
+        list.clearColor = windowBackground;
+        list.hasClearColor = true;
         paintTree(ui.store, root, list);
         list.applyContentScale(effectiveScale);
         if (backend !is null)

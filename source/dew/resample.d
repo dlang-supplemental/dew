@@ -18,6 +18,94 @@ enum ResampleAlgo : ubyte
     edgeDirected,
 }
 
+/// Image aspect-ratio and tiling fit mode within a destination box.
+enum ImageFit : ubyte
+{
+    stretch = 0,
+    contain = 1,
+    cover = 2,
+    tile = 3,
+    tileMirror = 4,
+    center = 5,
+}
+
+/// Computed image placement inside a destination box `(dstX, dstY, dstW, dstH)`.
+struct ImagePlacement
+{
+    float drawX = 0;
+    float drawY = 0;
+    float drawW = 0;
+    float drawH = 0;
+    bool tiled;
+    bool mirrorTile;
+    bool clipToDst;
+}
+
+/// Compute aspect-ratio-preserving or tiled placement inside `(dstX, dstY, dstW, dstH)`.
+ImagePlacement computeImagePlacement(float dstX, float dstY, float dstW, float dstH,
+    uint srcW, uint srcH, ImageFit fit, float alignX = 0.5f, float alignY = 0.5f,
+    float tileScale = 1.0f) @safe @nogc pure nothrow
+{
+    ImagePlacement p;
+    if (dstW <= 0 || dstH <= 0 || srcW == 0 || srcH == 0)
+        return p;
+
+    const float ax = clamp(alignX, 0.0f, 1.0f);
+    const float ay = clamp(alignY, 0.0f, 1.0f);
+    const float sw = cast(float) srcW;
+    const float sh = cast(float) srcH;
+
+    final switch (fit)
+    {
+    case ImageFit.stretch:
+        p.drawX = dstX;
+        p.drawY = dstY;
+        p.drawW = dstW;
+        p.drawH = dstH;
+        break;
+    case ImageFit.contain:
+        {
+            const float s = min(dstW / sw, dstH / sh);
+            p.drawW = sw * s;
+            p.drawH = sh * s;
+            p.drawX = dstX + (dstW - p.drawW) * ax;
+            p.drawY = dstY + (dstH - p.drawH) * ay;
+        }
+        break;
+    case ImageFit.cover:
+        {
+            const float s = max(dstW / sw, dstH / sh);
+            p.drawW = sw * s;
+            p.drawH = sh * s;
+            p.drawX = dstX + (dstW - p.drawW) * ax;
+            p.drawY = dstY + (dstH - p.drawH) * ay;
+            p.clipToDst = true;
+        }
+        break;
+    case ImageFit.tile:
+    case ImageFit.tileMirror:
+        {
+            const float ts = max(0.05f, tileScale);
+            p.drawX = dstX;
+            p.drawY = dstY;
+            p.drawW = sw * ts;
+            p.drawH = sh * ts;
+            p.tiled = true;
+            p.mirrorTile = (fit == ImageFit.tileMirror);
+            p.clipToDst = true;
+        }
+        break;
+    case ImageFit.center:
+        p.drawW = sw;
+        p.drawH = sh;
+        p.drawX = dstX + (dstW - sw) * ax;
+        p.drawY = dstY + (dstH - sh) * ay;
+        p.clipToDst = (sw > dstW || sh > dstH);
+        break;
+    }
+    return p;
+}
+
 /// Performance context passed to `ResampleProfiler.selectAlgorithm`.
 struct ResampleContext
 {
@@ -26,6 +114,7 @@ struct ResampleContext
     float remainingBudgetMs = 8.0f;
     bool isScrollingOrAnimating = false;
     bool preferCrispEdges = true;
+    bool pixelArt = false;
 }
 
 /// Explicit, serializable performance cost formula for one resampling kernel:
@@ -128,22 +217,28 @@ struct ResampleProfiler
     }
 
     /// Select the highest-quality downsampler or upsampler predicted to fit inside remaining budget.
+    /// Interactive scrolling/animation steps down to `bilinear` (never blocky `nearest` unless `pixelArt` is set).
     ResampleAlgo selectAlgorithm(uint srcW, uint srcH, uint dstW, uint dstH,
         ResampleContext ctx = ResampleContext.init) const @safe @nogc pure nothrow
     {
         if (srcW == dstW && srcH == dstH)
             return ResampleAlgo.nearest;
+        if (ctx.pixelArt)
+            return ResampleAlgo.nearest;
+
         const bool isDown = (dstW < srcW || dstH < srcH);
         float budget = ctx.remainingBudgetMs;
         if (ctx.isScrollingOrAnimating)
             budget = min(budget, max(0.75f, (ctx.targetFrameBudgetMs - max(ewmaFrameMs, ctx.recentFrameMs)) * 0.45f));
         if (budget <= 0.1f)
-            return ResampleAlgo.nearest;
+            return ResampleAlgo.bilinear;
 
         ResampleAlgo best = isDown ? ResampleAlgo.boxArea : ResampleAlgo.bilinear;
         float bestQuality = -1.0f;
         foreach (ref prof; profiles)
         {
+            if (prof.algo == ResampleAlgo.nearest)
+                continue;
             if (isDown && !prof.supportsDownscale)
                 continue;
             if (!isDown && !prof.supportsUpscale)
@@ -248,59 +343,145 @@ private void resampleNearest(const(ubyte)[] src, uint sW, uint sH, ubyte[] dst, 
     }
 }
 
-private void resampleBilinear(const(ubyte)[] src, uint sW, uint sH, ubyte[] dst, uint dW, uint dH) @safe @nogc pure nothrow
+private bool isRgbaOpaque(const(ubyte)[] src, size_t nbytes) @trusted @nogc pure nothrow
+{
+    for (size_t i = 3; i < nbytes; i += 4)
+    {
+        if (src[i] != 255)
+            return false;
+    }
+    return true;
+}
+
+private void resampleBilinear(const(ubyte)[] src, uint sW, uint sH, ubyte[] dst, uint dW, uint dH) @trusted nothrow
 {
     const float sxScale = cast(float) sW / dW;
     const float syScale = cast(float) sH / dH;
+    const size_t need = cast(size_t) sW * sH * 4;
+    const bool opaque = isRgbaOpaque(src, need);
+
+    // Precompute X indices and Q11 weights once instead of per-pixel.
+    enum uint maxStatic = 2048;
+    uint[maxStatic] stackX0;
+    uint[maxStatic] stackX1;
+    int[maxStatic] stackWx;
+    uint[] x0Buf = dW <= maxStatic ? stackX0[0 .. dW] : null;
+    uint[] x1Buf = dW <= maxStatic ? stackX1[0 .. dW] : null;
+    int[] wxBuf = dW <= maxStatic ? stackWx[0 .. dW] : null;
+
+    struct BilinearScratch
+    {
+        uint[] x0, x1;
+        int[] wx;
+    }
+    static BilinearScratch tls;
+    if (dW > maxStatic)
+    {
+        if (tls.x0.length < dW)
+        {
+            tls.x0.length = dW;
+            tls.x1.length = dW;
+            tls.wx.length = dW;
+        }
+        x0Buf = tls.x0[0 .. dW];
+        x1Buf = tls.x1[0 .. dW];
+        wxBuf = tls.wx[0 .. dW];
+    }
+
+    const float maxSx = cast(float)(sW - 1);
+    foreach (dx; 0 .. dW)
+    {
+        const float fx = clamp((dx + 0.5f) * sxScale - 0.5f, 0.0f, maxSx);
+        const uint ix = cast(uint) fx;
+        x0Buf[dx] = ix;
+        x1Buf[dx] = min(sW - 1, ix + 1);
+        wxBuf[dx] = cast(int)((fx - ix) * 2048.0f + 0.5f);
+    }
+
+    const float maxSy = cast(float)(sH - 1);
+    const ubyte* sp = src.ptr;
+    ubyte* dp = dst.ptr;
+
     foreach (dy; 0 .. dH)
     {
-        const float fy = clamp((dy + 0.5f) * syScale - 0.5f, 0.0f, cast(float)(sH - 1));
+        const float fy = clamp((dy + 0.5f) * syScale - 0.5f, 0.0f, maxSy);
         const uint y0 = cast(uint) fy;
         const uint y1 = min(sH - 1, y0 + 1);
-        const float ty = fy - y0;
-        const float ity = 1.0f - ty;
-        foreach (dx; 0 .. dW)
+        const int wy = cast(int)((fy - y0) * 2048.0f + 0.5f);
+        const int iwy = 2048 - wy;
+        const ubyte* row0 = sp + cast(size_t) y0 * sW * 4;
+        const ubyte* row1 = sp + cast(size_t) y1 * sW * 4;
+        ubyte* drow = dp + cast(size_t) dy * dW * 4;
+
+        if (opaque)
         {
-            const float fx = clamp((dx + 0.5f) * sxScale - 0.5f, 0.0f, cast(float)(sW - 1));
-            const uint x0 = cast(uint) fx;
-            const uint x1 = min(sW - 1, x0 + 1);
-            const float tx = fx - x0;
-            const float itx = 1.0f - tx;
-
-            const w00 = itx * ity;
-            const w10 = tx * ity;
-            const w01 = itx * ty;
-            const w11 = tx * ty;
-
-            const i00 = (cast(size_t) y0 * sW + x0) * 4;
-            const i10 = (cast(size_t) y0 * sW + x1) * 4;
-            const i01 = (cast(size_t) y1 * sW + x0) * 4;
-            const i11 = (cast(size_t) y1 * sW + x1) * 4;
-            const di = (cast(size_t) dy * dW + dx) * 4;
-
-            // Premultiplied alpha interpolation prevents dark fringes on transparent edges
-            const float a00 = src[i00 + 3] / 255.0f;
-            const float a10 = src[i10 + 3] / 255.0f;
-            const float a01 = src[i01 + 3] / 255.0f;
-            const float a11 = src[i11 + 3] / 255.0f;
-            const float a = w00 * a00 + w10 * a10 + w01 * a01 + w11 * a11;
-
-            if (a <= 1e-5f)
+            foreach (dx; 0 .. dW)
             {
-                dst[di .. di + 4] = 0;
+                const int wx = wxBuf[dx];
+                const int iwx = 2048 - wx;
+                const size_t o0 = x0Buf[dx] * 4;
+                const size_t o1 = x1Buf[dx] * 4;
+                const ubyte* p00 = row0 + o0;
+                const ubyte* p10 = row0 + o1;
+                const ubyte* p01 = row1 + o0;
+                const ubyte* p11 = row1 + o1;
+
+                const uint r0 = cast(uint)(p00[0] * iwx + p10[0] * wx);
+                const uint r1 = cast(uint)(p01[0] * iwx + p11[0] * wx);
+                const uint g0 = cast(uint)(p00[1] * iwx + p10[1] * wx);
+                const uint g1 = cast(uint)(p01[1] * iwx + p11[1] * wx);
+                const uint b0 = cast(uint)(p00[2] * iwx + p10[2] * wx);
+                const uint b1 = cast(uint)(p01[2] * iwx + p11[2] * wx);
+
+                ubyte* dstPx = drow + dx * 4;
+                dstPx[0] = cast(ubyte)((r0 * iwy + r1 * wy + (1 << 21)) >> 22);
+                dstPx[1] = cast(ubyte)((g0 * iwy + g1 * wy + (1 << 21)) >> 22);
+                dstPx[2] = cast(ubyte)((b0 * iwy + b1 * wy + (1 << 21)) >> 22);
+                dstPx[3] = 255;
             }
-            else
+        }
+        else
+        {
+            foreach (dx; 0 .. dW)
             {
-                const float invA = 1.0f / a;
-                foreach (c; 0 .. 3)
+                const int wx = wxBuf[dx];
+                const int iwx = 2048 - wx;
+                const size_t o0 = x0Buf[dx] * 4;
+                const size_t o1 = x1Buf[dx] * 4;
+                const ubyte* p00 = row0 + o0;
+                const ubyte* p10 = row0 + o1;
+                const ubyte* p01 = row1 + o0;
+                const ubyte* p11 = row1 + o1;
+
+                const int w00 = (iwx * iwy) >> 10;
+                const int w10 = (wx * iwy) >> 10;
+                const int w01 = (iwx * wy) >> 10;
+                const int w11 = (wx * wy) >> 10;
+
+                const int a00 = w00 * p00[3];
+                const int a10 = w10 * p10[3];
+                const int a01 = w01 * p01[3];
+                const int a11 = w11 * p11[3];
+                const int aSum = a00 + a10 + a01 + a11;
+
+                ubyte* dstPx = drow + dx * 4;
+                if (aSum <= 0)
                 {
-                    const float p = w00 * src[i00 + c] * a00
-                                  + w10 * src[i10 + c] * a10
-                                  + w01 * src[i01 + c] * a01
-                                  + w11 * src[i11 + c] * a11;
-                    dst[di + c] = cast(ubyte) clamp(p * invA + 0.5f, 0.0f, 255.0f);
+                    dstPx[0] = 0;
+                    dstPx[1] = 0;
+                    dstPx[2] = 0;
+                    dstPx[3] = 0;
                 }
-                dst[di + 3] = cast(ubyte) clamp(a * 255.0f + 0.5f, 0.0f, 255.0f);
+                else
+                {
+                    const int rSum = a00 * p00[0] + a10 * p10[0] + a01 * p01[0] + a11 * p11[0];
+                    const int gSum = a00 * p00[1] + a10 * p10[1] + a01 * p01[1] + a11 * p11[1];
+                    const int bSum = a00 * p00[2] + a10 * p10[2] + a01 * p01[2] + a11 * p11[2];
+                    dstPx[0] = cast(ubyte) clamp((rSum + (aSum >> 1)) / aSum, 0, 255);
+                    dstPx[1] = cast(ubyte) clamp((gSum + (aSum >> 1)) / aSum, 0, 255);
+                    dstPx[2] = cast(ubyte) clamp((bSum + (aSum >> 1)) / aSum, 0, 255);
+                    dstPx[3] = cast(ubyte) clamp((aSum + 2048) >> 12, 0, 255);
+                }
             }
         }
     }
@@ -478,87 +659,228 @@ private float evalKernel(float x, ResampleAlgo algo) @safe @nogc pure nothrow
     }
 }
 
-private void resampleSeparable(const(ubyte)[] src, uint sW, uint sH,
-    ubyte[] dst, uint dW, uint dH, ResampleAlgo algo) @safe
+private struct TapSpan
 {
+    uint startSrc;
+    uint tapStart;
+    uint tapCount;
+}
+
+private struct TapTable
+{
+    TapSpan[] spans;
+    int[] weightsQ14; // Fixed-point Q14 weights summing to 16384 per output texel
+}
+
+private struct ResampleScratch
+{
+    TapTable hTable;
+    TapTable vTable;
+    int[] tempPremul; // sH x dW x 4 in fixed-point
+    int[] accumRow;   // dW x 4 accumulators for cache-coherent row-major vertical pass
+}
+
+private ResampleScratch* tlsResampleScratch() @trusted nothrow
+{
+    static ResampleScratch s;
+    return &s;
+}
+
+private void buildTapTable(ref TapTable tbl, uint srcN, uint dstN, ResampleAlgo algo) @trusted nothrow
+{
+    tbl.spans.length = dstN;
+    tbl.spans.assumeSafeAppend();
+    tbl.weightsQ14.length = 0;
+    tbl.weightsQ14.assumeSafeAppend();
+
     const float baseR = kernelRadius(algo);
-    // Horizontal pass into premultiplied float RGBA buffer (sH x dW x 4)
-    float[] temp = new float[cast(size_t) sH * dW * 4];
-    const float xRatio = cast(float) sW / dW;
-    const float xFilterScale = xRatio > 1.0f ? 1.0f / xRatio : 1.0f;
-    const float rx = baseR * (xRatio > 1.0f ? xRatio : 1.0f);
+    const float ratio = cast(float) srcN / dstN;
+    const float filterScale = ratio > 1.0f ? 1.0f / ratio : 1.0f;
+    const float radius = baseR * (ratio > 1.0f ? ratio : 1.0f);
 
-    foreach (dx; 0 .. dW)
+    float[64] tmpStack;
+    float[] tmpBuf;
+
+    foreach (dstIdx; 0 .. dstN)
     {
-        const float center = (dx + 0.5f) * xRatio - 0.5f;
-        const int left = max(0, cast(int) floor(center - rx));
-        const int right = min(cast(int) sW - 1, cast(int) floor(center + rx) + 1);
-        float wSum = 0;
-        foreach (sx; left .. right + 1)
-            wSum += evalKernel((sx - center) * xFilterScale, algo);
-        const float invW = fabs(wSum) > 1e-6f ? 1.0f / wSum : 1.0f;
+        const float center = (dstIdx + 0.5f) * ratio - 0.5f;
+        const int left = max(0, cast(int) floor(center - radius));
+        const int right = min(cast(int) srcN - 1, cast(int) floor(center + radius) + 1);
+        const uint count = cast(uint)(right - left + 1);
 
-        foreach (sy; 0 .. sH)
+        float[] wSlice;
+        if (count <= tmpStack.length)
+            wSlice = tmpStack[0 .. count];
+        else
         {
-            float r = 0, g = 0, b = 0, a = 0;
-            foreach (sx; left .. right + 1)
-            {
-                const float w = evalKernel((sx - center) * xFilterScale, algo) * invW;
-                const si = (cast(size_t) sy * sW + sx) * 4;
-                const float pa = src[si + 3] / 255.0f;
-                r += src[si + 0] * pa * w;
-                g += src[si + 1] * pa * w;
-                b += src[si + 2] * pa * w;
-                a += pa * w;
-            }
-            const ti = (cast(size_t) sy * dW + dx) * 4;
-            temp[ti + 0] = r;
-            temp[ti + 1] = g;
-            temp[ti + 2] = b;
-            temp[ti + 3] = a;
+            if (tmpBuf.length < count)
+                tmpBuf.length = count;
+            wSlice = tmpBuf[0 .. count];
         }
-    }
 
-    // Vertical pass into final RGBA8 dst
-    const float yRatio = cast(float) sH / dH;
-    const float yFilterScale = yRatio > 1.0f ? 1.0f / yRatio : 1.0f;
-    const float ry = baseR * (yRatio > 1.0f ? yRatio : 1.0f);
-
-    foreach (dy; 0 .. dH)
-    {
-        const float center = (dy + 0.5f) * yRatio - 0.5f;
-        const int top = max(0, cast(int) floor(center - ry));
-        const int bot = min(cast(int) sH - 1, cast(int) floor(center + ry) + 1);
         float wSum = 0;
-        foreach (sy; top .. bot + 1)
-            wSum += evalKernel((sy - center) * yFilterScale, algo);
-        const float invW = fabs(wSum) > 1e-6f ? 1.0f / wSum : 1.0f;
+        foreach (k; 0 .. count)
+        {
+            const float w = evalKernel((cast(int)(left + k) - center) * filterScale, algo);
+            wSlice[k] = w;
+            wSum += w;
+        }
 
+        const uint tapStart = cast(uint) tbl.weightsQ14.length;
+        tbl.spans[dstIdx] = TapSpan(cast(uint) left, tapStart, count);
+        const float scale = fabs(wSum) > 1e-6f ? (16384.0f / wSum) : 0.0f;
+        int qSum = 0;
+        foreach (k; 0 .. count)
+        {
+            const int q = cast(int)(wSlice[k] * scale + (wSlice[k] >= 0 ? 0.5f : -0.5f));
+            tbl.weightsQ14 ~= q;
+            qSum += q;
+        }
+        if (count > 0 && scale != 0.0f)
+            tbl.weightsQ14[tapStart + count / 2] += (16384 - qSum);
+    }
+}
+
+/// High-speed separable polyphase resampler: precomputed 1D Q14 tap tables,
+/// row-major vertical accumulation, opaque fast path, and reusable TLS scratch buffers.
+private void resampleSeparable(const(ubyte)[] src, uint sW, uint sH,
+    ubyte[] dst, uint dW, uint dH, ResampleAlgo algo) @trusted
+{
+    auto scratch = tlsResampleScratch();
+    buildTapTable(scratch.hTable, sW, dW, algo);
+    buildTapTable(scratch.vTable, sH, dH, algo);
+
+    const size_t tempLen = cast(size_t) sH * dW * 4;
+    if (scratch.tempPremul.length < tempLen)
+        scratch.tempPremul.length = tempLen;
+    const size_t rowLen = cast(size_t) dW * 4;
+    if (scratch.accumRow.length < rowLen)
+        scratch.accumRow.length = rowLen;
+
+    const size_t need = cast(size_t) sW * sH * 4;
+    const bool opaque = isRgbaOpaque(src, need);
+
+    const ubyte* sp = src.ptr;
+    int* tp = scratch.tempPremul.ptr;
+    const TapSpan* hSpans = scratch.hTable.spans.ptr;
+    const int* hW = scratch.hTable.weightsQ14.ptr;
+
+    // Horizontal pass (row-major on src, sequential writes to temp)
+    foreach (sy; 0 .. sH)
+    {
+        const ubyte* sRow = sp + cast(size_t) sy * sW * 4;
+        int* tRow = tp + cast(size_t) sy * dW * 4;
         foreach (dx; 0 .. dW)
         {
-            float r = 0, g = 0, b = 0, a = 0;
-            foreach (sy; top .. bot + 1)
+            const span = hSpans[dx];
+            const int* weights = hW + span.tapStart;
+            const ubyte* sBase = sRow + span.startSrc * 4;
+            int ar = 0, ag = 0, ab = 0, aa = 0;
+
+            if (opaque)
             {
-                const float w = evalKernel((sy - center) * yFilterScale, algo) * invW;
-                const ti = (cast(size_t) sy * dW + dx) * 4;
-                r += temp[ti + 0] * w;
-                g += temp[ti + 1] * w;
-                b += temp[ti + 2] * w;
-                a += temp[ti + 3] * w;
-            }
-            const di = (cast(size_t) dy * dW + dx) * 4;
-            const float ca = clamp(a, 0.0f, 1.0f);
-            if (ca <= 1e-5f)
-            {
-                dst[di .. di + 4] = 0;
+                foreach (k; 0 .. span.tapCount)
+                {
+                    const int w = weights[k];
+                    const ubyte* px = sBase + k * 4;
+                    ar += px[0] * w;
+                    ag += px[1] * w;
+                    ab += px[2] * w;
+                }
+                int* outPx = tRow + dx * 4;
+                outPx[0] = (ar + (1 << 13)) >> 14;
+                outPx[1] = (ag + (1 << 13)) >> 14;
+                outPx[2] = (ab + (1 << 13)) >> 14;
+                outPx[3] = 255;
             }
             else
             {
-                const float invA = 1.0f / ca;
-                dst[di + 0] = cast(ubyte) clamp(r * invA + 0.5f, 0.0f, 255.0f);
-                dst[di + 1] = cast(ubyte) clamp(g * invA + 0.5f, 0.0f, 255.0f);
-                dst[di + 2] = cast(ubyte) clamp(b * invA + 0.5f, 0.0f, 255.0f);
-                dst[di + 3] = cast(ubyte) clamp(ca * 255.0f + 0.5f, 0.0f, 255.0f);
+                long lar = 0, lag = 0, lab = 0, laa = 0;
+                foreach (k; 0 .. span.tapCount)
+                {
+                    const long w = weights[k];
+                    const ubyte* px = sBase + k * 4;
+                    const long aw = cast(long) px[3] * w;
+                    lar += px[0] * aw;
+                    lag += px[1] * aw;
+                    lab += px[2] * aw;
+                    laa += aw;
+                }
+                int* outPx = tRow + dx * 4;
+                outPx[0] = cast(int)((lar + (1L << 13)) >> 14);
+                outPx[1] = cast(int)((lag + (1L << 13)) >> 14);
+                outPx[2] = cast(int)((lab + (1L << 13)) >> 14);
+                outPx[3] = cast(int)((laa + (1L << 13)) >> 14);
+            }
+        }
+    }
+
+    // Vertical pass: ROW-MAJOR across dW for L1 cache locality!
+    int* acc = scratch.accumRow.ptr;
+    const TapSpan* vSpans = scratch.vTable.spans.ptr;
+    const int* vW = scratch.vTable.weightsQ14.ptr;
+    ubyte* dp = dst.ptr;
+
+    foreach (dy; 0 .. dH)
+    {
+        const span = vSpans[dy];
+        const int* weights = vW + span.tapStart;
+        acc[0 .. rowLen] = 0;
+
+        foreach (k; 0 .. span.tapCount)
+        {
+            const int w = weights[k];
+            const int* tRow = tp + cast(size_t)(span.startSrc + k) * rowLen;
+            if (opaque)
+            {
+                for (size_t idx = 0; idx < rowLen; idx += 4)
+                {
+                    acc[idx + 0] += tRow[idx + 0] * w;
+                    acc[idx + 1] += tRow[idx + 1] * w;
+                    acc[idx + 2] += tRow[idx + 2] * w;
+                }
+            }
+            else
+            {
+                foreach (idx; 0 .. rowLen)
+                    acc[idx] += tRow[idx] * w;
+            }
+        }
+
+        ubyte* dRow = dp + cast(size_t) dy * rowLen;
+        if (opaque)
+        {
+            for (size_t idx = 0; idx < rowLen; idx += 4)
+            {
+                const int rr = (acc[idx + 0] + (1 << 13)) >> 14;
+                const int gg = (acc[idx + 1] + (1 << 13)) >> 14;
+                const int bb = (acc[idx + 2] + (1 << 13)) >> 14;
+                dRow[idx + 0] = cast(ubyte) clamp(rr, 0, 255);
+                dRow[idx + 1] = cast(ubyte) clamp(gg, 0, 255);
+                dRow[idx + 2] = cast(ubyte) clamp(bb, 0, 255);
+                dRow[idx + 3] = 255;
+            }
+        }
+        else
+        {
+            for (size_t idx = 0; idx < rowLen; idx += 4)
+            {
+                const int aa = (acc[idx + 3] + (1 << 13)) >> 14;
+                if (aa <= 0)
+                {
+                    dRow[idx .. idx + 4] = 0;
+                }
+                else
+                {
+                    const int ca = clamp(aa, 0, 255);
+                    const int rr = (((acc[idx + 0] + (1 << 13)) >> 14) + (ca >> 1)) / ca;
+                    const int gg = (((acc[idx + 1] + (1 << 13)) >> 14) + (ca >> 1)) / ca;
+                    const int bb = (((acc[idx + 2] + (1 << 13)) >> 14) + (ca >> 1)) / ca;
+                    dRow[idx + 0] = cast(ubyte) clamp(rr, 0, 255);
+                    dRow[idx + 1] = cast(ubyte) clamp(gg, 0, 255);
+                    dRow[idx + 2] = cast(ubyte) clamp(bb, 0, 255);
+                    dRow[idx + 3] = cast(ubyte) ca;
+                }
             }
         }
     }
@@ -602,5 +924,35 @@ unittest
     const relaxed = prof.selectAlgorithm(256, 256, 64, 64,
         ResampleContext(16.0f, 2.0f, 14.0f, false, true));
     assert(relaxed >= tight);
+    // Interactive scrolling must NEVER degrade to blocky nearest-neighbor unless pixelArt is set
+    assert(tight >= ResampleAlgo.boxArea);
+    const extremeTight = prof.selectAlgorithm(160, 96, 400, 160,
+        ResampleContext(16.0f, 15.9f, 0.05f, true, true, false));
+    assert(extremeTight == ResampleAlgo.bilinear);
     assert(prof.exportKdl().length > 50);
+
+    // Semi-transparent RGBA premultiplied resampling check (alpha=128 stays ~128 without dark fringe)
+    ubyte[] alphaSrc = new ubyte[32 * 32 * 4];
+    foreach (y; 0 .. 32)
+        foreach (x; 0 .. 32)
+        {
+            const i = (y * 32 + x) * 4;
+            alphaSrc[i + 0] = 240;
+            alphaSrc[i + 1] = 160;
+            alphaSrc[i + 2] = 80;
+            alphaSrc[i + 3] = 128;
+        }
+    ubyte[] alphaDst;
+    resampleRgba8(alphaSrc, 32, 32, alphaDst, 48, 48, ResampleAlgo.lanczos3);
+    const mid = (24 * 48 + 24) * 4;
+    assert(alphaDst[mid + 0] >= 235 && alphaDst[mid + 0] <= 245);
+    assert(alphaDst[mid + 3] >= 125 && alphaDst[mid + 3] <= 131);
+
+    // ImageFit placement modes preserve aspect ratio cleanly
+    const pContain = computeImagePlacement(0, 0, 200, 100, 100, 100, ImageFit.contain);
+    assert(pContain.drawW == 100 && pContain.drawH == 100 && pContain.drawX == 50);
+    const pCover = computeImagePlacement(0, 0, 200, 100, 100, 100, ImageFit.cover);
+    assert(pCover.drawW == 200 && pCover.drawH == 200 && pCover.clipToDst);
+    const pTile = computeImagePlacement(10, 20, 400, 160, 256, 128, ImageFit.tile);
+    assert(pTile.tiled && pTile.drawW == 256 && pTile.drawH == 128);
 }

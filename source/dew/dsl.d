@@ -11,6 +11,7 @@ import dew.input;
 import dew.arena;
 import dew.display_list : ColorRgba;
 import dew.icon : IconGlyph;
+import dew.resample : ImageFit;
 
 /// Builder wrapping a `NodeId` with method chaining.
 struct Widget
@@ -227,12 +228,25 @@ struct Widget
     }
 
     /// Attach a raster RGBA8 background image composited behind a container (e.g. card backdrop).
-    Widget backgroundImage(const(ubyte)[] rgba, uint srcW, uint srcH, float alpha = 0.20f) @safe
+    Widget backgroundImage(const(ubyte)[] rgba, uint srcW, uint srcH, float alpha = 0.20f,
+        ImageFit fit = ImageFit.stretch, float alignX = 0.5f, float alignY = 0.5f,
+        float tileScale = 1.0f) @safe
     {
         n.meshPixels = rgba;
         n.meshSrcW = srcW;
         n.meshSrcH = srcH;
         n.imageAlpha = alpha;
+        n.imageFit = fit;
+        n.imageAlignX = alignX;
+        n.imageAlignY = alignY;
+        n.imageTileScale = tileScale;
+        return this;
+    }
+
+    /// Enable browser-style middle-click pan/autoscroll on a ScrollView.
+    Widget middleClickScroll(bool enable = true) @safe @nogc nothrow
+    {
+        n.middleClickScroll = enable;
         return this;
     }
 

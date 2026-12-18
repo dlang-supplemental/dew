@@ -1,6 +1,7 @@
 /// Single-pass flexbox / box-constraint layout over contiguous nodes.
 module dew.layout;
 
+import dew.cache : tlsTextWrapCache, TextWrapCache;
 import dew.node;
 import dew.units;
 import std.algorithm : max, min;
@@ -38,7 +39,18 @@ float defaultTextMeasure(const(char)[] text, float fontSize, bool bold) @safe @n
     return text.length * fontSize * factor;
 }
 
-/// Word-wrap `text` into lines fitting `maxWidth` px using the active text measure.
+/// Shift laid-out node and all descendants by `(dx, dy)` in place without re-running flexbox.
+void shiftSubtree(ref NodeStore store, NodeId id, float dx, float dy) @safe @nogc nothrow
+{
+    if (!id.valid || id.index >= store.length)
+        return;
+    store[id].x += dx;
+    store[id].y += dy;
+    for (auto c = store[id].firstChild; c.valid; c = store[c].nextSibling)
+        shiftSubtree(store, c, dx, dy);
+}
+
+/// Word-wrap `text` into lines fitting `maxWidth` px using the active text measure (cached via `TextWrapCache`).
 string[] wrapTextLines(const(char)[] text, float maxWidth, float fontSize, bool bold,
     const(char)[] fontFamily = null) @safe
 {
@@ -49,6 +61,10 @@ string[] wrapTextLines(const(char)[] text, float maxWidth, float fontSize, bool 
     if (!text.length)
         return [""];
     const limit = maxWidth > 20f ? maxWidth : 20f;
+    const cacheKey = TextWrapCache.makeKey(text, fontSize, bold, fontFamily, limit);
+    if (auto cached = tlsTextWrapCache().get(cacheKey))
+        return cached.lines;
+
     string[] lines;
 
     void emitOverlong(string token, ref string cur)
@@ -98,6 +114,7 @@ string[] wrapTextLines(const(char)[] text, float maxWidth, float fontSize, bool 
     }
     if (!lines.length)
         lines ~= "";
+    tlsTextWrapCache().put(cacheKey, lines, 0);
     return lines;
 }
 

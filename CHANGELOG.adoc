@@ -1,5 +1,14 @@
 = changelog
 
+== 2026-12-18
+
+=== `dew:cache`, `dew:raster`, fast fixed-point resampling, GPU image/stroke parity, and focus fix (0.1.15)
+
+* Added reusable `dew:cache` (`LruCache`, `fastBytesHash64`, `ResampledImageCache`, `VectorSpriteCache`, `TextWrapCache`) and `dew:raster` (CTFE 12-bit gamma LUTs, fast RGBA/BGRA span blenders, scanline rounded rects/gradients, active-edge analytical polygon fill, adaptive Bezier flattener, cached aspect-preserving & tiled `blitImageSurface`) subpackages.
+* Overhauled `dew:resample` (`ImageFit`, precomputed Q14 separable tap tables, row-major vertical pass, TLS scratch reuse, opaque fast path, fast Q11 bilinear) and ensured interactive scrolling never degrades to `ResampleAlgo.nearest`.
+* Upgraded `VelloRenderBackend` to `vello-d ~>0.1.5` (`ScreenshotBackend`, `clearColor`, `drawImageEx` tiling/fit/rounded corners, rounded gradients/strokes, multi-family TTF fonts).
+* Fixed `PointerRouter.restoreFocus` clearing stale unkeyed focus after tree rebuilds, O(1) `NodeStore.appendChild` via `lastChild`, `shiftSubtree`, `assumeSafeAppend()`, middle-click scroll flags & `CursorShape.Scroll*`, and the `event.d` CI unittest.
+
 == 2026-12-15
 
 === Respect stretched/flex-constrained height on child VStacks (0.1.12)
