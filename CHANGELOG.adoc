@@ -1,5 +1,7 @@
 = changelog
 
+See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlang-supplemental Docs Hub Changelog].
+
 == 2026-12-18
 
 === Context menu dispatch, min-size layout bounds, and Vello font measurement alignment (0.1.16)
