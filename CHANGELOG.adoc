@@ -9,6 +9,7 @@ See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlan
 * Added `protorpc` (`~>0.1.1`) dependency (default-on) and `dew.probe` (`snapshotNode`, `snapshotLayoutIssues`, `snapshotDewApp`, `findNodeByAnchor`, `dispatchDewCommand`, `DewProbeBridge` with `mixin AssertTestableUi!DewProbeBridge`).
 * Added `minimal` DUB configuration (`DewHeadless` + `DewNoRemote` + `subConfiguration "protorpc" "minimal"`) to strip network/OS-IPC transports on constrained hardware.
 * Added `test-probe` DUB configuration (`DewHeadless` + `DewTestProbe` + `UiTestProbe`) and enabled compile-time UI probe verification in `unittest`.
+* Fixed `layoutChildren` so a `ScrollView` with a single stretched auto-height `VStack` child preserves the child's natural content height instead of clamping it to viewport height.
 
 == 2026-12-18
 

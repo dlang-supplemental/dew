@@ -436,14 +436,14 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
             chh = main;
             // When a VStack has forced height and a single auto-height stretched child (e.g. equal-height card wrapper),
             // let that child stretch to the VStack's inner height.
-            if (forceH && count == 1 && p.alignItems == AlignItems.Stretch
+            if (forceH && count == 1 && p.kind != NodeKind.ScrollView && p.alignItems == AlignItems.Stretch
                 && ch.height.kind == Length.Kind.Auto
                 && (ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container || ch.kind == NodeKind.HStack))
                 chh = innerH;
         }
 
         const bool stretchSingleChild = axis == Axis.Vertical && forceH && count == 1
-            && p.alignItems == AlignItems.Stretch && ch.height.kind == Length.Kind.Auto;
+            && p.kind != NodeKind.ScrollView && p.alignItems == AlignItems.Stretch && ch.height.kind == Length.Kind.Auto;
         const forceChildH = (axis == Axis.Horizontal)
             ? (ch.height.kind != Length.Kind.Auto
                 || (p.alignItems == AlignItems.Stretch && p.height.kind != Length.Kind.Auto)
@@ -886,4 +886,17 @@ unittest
     ui.beginFrame();
     auto clipped = Container().overflow(Overflow.clip);
     assert(ui.store[clipped.id].overflow == Overflow.clip && ui.store[clipped.id].clipContent);
+
+    // 5. ScrollView with a single auto-height VStack child preserves natural content height for scrolling
+    ui.beginFrame();
+    auto content = VStack(
+        Container().height(200),
+        Container().height(200),
+        Container().height(200)
+    ).spacing(10).width(Length.percent(100));
+    auto svTall = ScrollView(content).flexGrow(1).width(Length.percent(100)).alignItems(AlignItems.Stretch);
+    auto frameTall = VStack(svTall).width(400).height(300).alignItems(AlignItems.Stretch);
+    layoutTree(ui.store, frameTall.id, 400, 300);
+    assert(ui.store[svTall.id].h <= 301.0f);
+    assert(ui.store[content.id].h >= 619.0f);
 }
