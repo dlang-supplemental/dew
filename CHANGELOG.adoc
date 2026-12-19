@@ -2,6 +2,14 @@
 
 See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlang-supplemental Docs Hub Changelog].
 
+== 2026-12-19
+
+=== Protobuf UI probe & weak-hardware opt-out (0.1.18)
+
+* Added `protorpc` (`~>0.1.1`) dependency (default-on) and `dew.probe` (`snapshotNode`, `snapshotLayoutIssues`, `snapshotDewApp`, `findNodeByAnchor`, `dispatchDewCommand`, `DewProbeBridge` with `mixin AssertTestableUi!DewProbeBridge`).
+* Added `minimal` DUB configuration (`DewHeadless` + `DewNoRemote` + `subConfiguration "protorpc" "minimal"`) to strip network/OS-IPC transports on constrained hardware.
+* Added `test-probe` DUB configuration (`DewHeadless` + `DewTestProbe` + `UiTestProbe`) and enabled compile-time UI probe verification in `unittest`.
+
 == 2026-12-18
 
 === FlowBox reflow, responsive styles, A2UI runtime, and Dew Cursor exporters (0.1.17)

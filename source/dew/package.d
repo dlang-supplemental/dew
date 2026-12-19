@@ -30,6 +30,7 @@ public import dew.display_list;
 public import dew.paint_pass;
 public import dew.event;
 public import dew.inspect;
+public import dew.probe;
 public import dew.screenshot;
 public import dew.app;
 public import dew.markup.ctfe;

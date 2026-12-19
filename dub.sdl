@@ -3,13 +3,14 @@ description "Modern retained-mode GUI for D: typed DSL, CTFE markup, flex layout
 authors "amdphreak"
 copyright "Copyright © 2026, dlang-supplemental contributors"
 license "BSL-1.0"
-version "0.1.17"
+version "0.1.18"
 # Keep in sync with VERSION / DEW_VERSION / git tag vX.Y.Z.
 
 targetType "library"
 targetName "dew"
 
 dependency "tgc" version="~>0.2.0"
+dependency "protorpc" version="~>0.1.1"
 
 configuration "library" {
 	targetType "library"
@@ -24,7 +25,7 @@ configuration "unittest" {
 	importPaths "source"
 	sourcePaths "source"
 	stringImportPaths "."
-	versions "Tgc_default" "DewHeadless"
+	versions "Tgc_default" "DewHeadless" "DewTestProbe" "UiTestProbe"
 }
 
 configuration "headless" {
@@ -33,6 +34,25 @@ configuration "headless" {
 	sourcePaths "source"
 	stringImportPaths "."
 	versions "DewHeadless"
+}
+
+# Weak-hardware / local-only opt-out: strips socket, named pipe, UDS, and gRPC transports.
+configuration "minimal" {
+	targetType "library"
+	importPaths "source"
+	sourcePaths "source"
+	stringImportPaths "."
+	versions "DewHeadless" "DewNoRemote"
+	subConfiguration "protorpc" "minimal"
+}
+
+# Compile-time UI test probe mode: activates CTFE @probeAnchor + AssertTestableUi checks.
+configuration "test-probe" {
+	targetType "library"
+	importPaths "source"
+	sourcePaths "source"
+	stringImportPaths "."
+	versions "DewHeadless" "DewTestProbe" "UiTestProbe"
 }
 
 # GPU hosts require vello-d 0.1.5 or newer. Release vello-d 0.1.5 before this
