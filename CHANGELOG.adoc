@@ -10,6 +10,8 @@ See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlan
 * Added `minimal` DUB configuration (`DewHeadless` + `DewNoRemote` + `subConfiguration "protorpc" "minimal"`) to strip network/OS-IPC transports on constrained hardware.
 * Added `test-probe` DUB configuration (`DewHeadless` + `DewTestProbe` + `UiTestProbe`) and enabled compile-time UI probe verification in `unittest`.
 * Fixed `layoutChildren` so a `ScrollView` with a single stretched auto-height `VStack` child preserves the child's natural content height instead of clamping it to viewport height.
+* Fixed `hitInteractive` in `dew.event` to respect `clipContent` and `ScrollView` bounds so clipped-out children never intercept pointer hits on siblings below or beside the viewport.
+* Fixed `layoutChildren` in `dew.layout` so flex-height-constrained `HStack` containers (`forceH`) constrain stretched children on the first pass.
 
 == 2026-12-18
 

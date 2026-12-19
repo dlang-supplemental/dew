@@ -446,7 +446,7 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
             && p.kind != NodeKind.ScrollView && p.alignItems == AlignItems.Stretch && ch.height.kind == Length.Kind.Auto;
         const forceChildH = (axis == Axis.Horizontal)
             ? (ch.height.kind != Length.Kind.Auto
-                || (p.alignItems == AlignItems.Stretch && p.height.kind != Length.Kind.Auto)
+                || (p.alignItems == AlignItems.Stretch && (p.height.kind != Length.Kind.Auto || forceH))
                 || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container && ch.kind != NodeKind.HStack))
             : (ch.height.kind != Length.Kind.Auto || ch.flexGrow > 0 || stretchSingleChild
                 || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container && ch.kind != NodeKind.HStack));
@@ -899,4 +899,32 @@ unittest
     layoutTree(ui.store, frameTall.id, 400, 300);
     assert(ui.store[svTall.id].h <= 301.0f);
     assert(ui.store[content.id].h >= 619.0f);
+
+    // 6. Flex-height HStack constrains stretched sidebar with ScrollView + pinned button and keeps footer on screen
+    ui.beginFrame();
+    Widget[] navKids;
+    foreach (_; 0 .. 17)
+        navKids ~= Button("NavItem").height(28).width(Length.percent(100));
+    auto navList = VStack(navKids).spacing(2).width(Length.percent(100));
+    auto navScroll = ScrollView(navList).flexGrow(1).clipContent(true).width(Length.percent(100)).alignItems(AlignItems.Stretch);
+    auto pinnedBtn = Button("Settings").height(28).width(Length.percent(100));
+    auto sidebar = VStack(navScroll, pinnedBtn)
+        .spacing(4)
+        .width(228)
+        .height(Length.percent(100))
+        .clipContent(true)
+        .alignItems(AlignItems.Stretch);
+    auto mainPane = VStack(Container().height(100)).flexGrow(1).height(Length.percent(100));
+    auto body = HStack(sidebar, mainPane).flexGrow(1).clipContent(true).alignItems(AlignItems.Stretch).width(Length.percent(100));
+    auto topBar = Container().height(48).width(Length.percent(100));
+    auto footer = Container().height(32).width(Length.percent(100));
+    auto shell = VStack(topBar, body, footer).width(720).height(480).alignItems(AlignItems.Stretch);
+    layoutTree(ui.store, shell.id, 720, 480);
+
+    assert(ui.store[footer.id].y == 448.0f);
+    assert(ui.store[footer.id].y + ui.store[footer.id].h <= 480.5f);
+    assert(ui.store[sidebar.id].h <= 400.5f);
+    assert(ui.store[pinnedBtn.id].y + ui.store[pinnedBtn.id].h <= ui.store[footer.id].y + 0.5f);
+    assert(ui.store[navScroll.id].h > 0.0f);
+    assert(ui.store[navList.id].h > ui.store[navScroll.id].h);
 }

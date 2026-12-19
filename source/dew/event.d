@@ -544,11 +544,16 @@ NodeId hitInteractive(ref NodeStore store, NodeId id, float x, float y, PointerE
     ref Node n = store[id];
     float lx = x, ly = y;
     n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
-    for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+    const bool clippedOut = (n.clipContent || n.kind == NodeKind.ScrollView)
+        && (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h);
+    if (!clippedOut)
     {
-        auto hit = hitInteractive(store, c, lx, ly, ev);
-        if (hit.valid)
-            return hit;
+        for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+        {
+            auto hit = hitInteractive(store, c, lx, ly, ev);
+            if (hit.valid)
+                return hit;
+        }
     }
 
     float slop = 0;
@@ -823,4 +828,47 @@ unittest
     // Sibling has no onContextMenu, so it bubbles to cmRoot
     assert(cmRouter.dispatchContextMenu(cm.store, cmRoot.id, 20, 45));
     assert(parentMenus == 1 && menuX == 20 && menuY == 45);
+}
+
+unittest
+{
+    import dew.dsl;
+    import dew.layout : layoutTree;
+    import dew.units : AlignItems, Length;
+
+    UiBuilder ui;
+    beginUi(ui);
+    scope (exit)
+        endUi();
+
+    // Overflowed buttons inside a clipped ScrollView must not steal hits from pinned siblings below.
+    auto topNav = Button("Home").width(180).height(40);
+    auto hiddenNav1 = Button("Hidden1").width(180).height(60);
+    auto hiddenNav2 = Button("Hidden2").width(180).height(60);
+    auto hiddenNav3 = Button("Hidden3").width(180).height(60);
+    auto navList = VStack(topNav, hiddenNav1, hiddenNav2, hiddenNav3)
+        .spacing(4)
+        .width(Length.percent(100));
+    auto sv = ScrollView(navList)
+        .clipContent(true)
+        .height(100)
+        .width(Length.percent(100));
+    auto pinnedSettings = Button("Settings").width(180).height(28);
+    auto sidebar = VStack(sv, pinnedSettings)
+        .spacing(4)
+        .width(200)
+        .height(200)
+        .alignItems(AlignItems.Stretch);
+
+    layoutTree(ui.store, sidebar.id, 200, 200);
+
+    // Click inside ScrollView hits the visible child.
+    auto hitInside = hitInteractive(ui.store, sidebar.id, 50, 20, mouseDown(50, 20));
+    assert(hitInside == topNav.id);
+
+    // Click on pinned Settings below the ScrollView hits Settings, not an overflowed hidden child.
+    const sy = ui.store[pinnedSettings.id].y + ui.store[pinnedSettings.id].h * 0.5f;
+    const sx = ui.store[pinnedSettings.id].x + ui.store[pinnedSettings.id].w * 0.5f;
+    auto hitPinned = hitInteractive(ui.store, sidebar.id, sx, sy, mouseDown(sx, sy));
+    assert(hitPinned == pinnedSettings.id);
 }
