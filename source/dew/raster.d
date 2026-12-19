@@ -61,6 +61,12 @@ struct PixelSurface
     }
 }
 
+pragma(inline, true)
+private uint div255Fast(uint v) @safe @nogc pure nothrow
+{
+    return cast(uint)((cast(ulong) v * 0x80808081UL) >> 39);
+}
+
 /// Blend one unpremultiplied sRGB pixel `(r, g, b, a)` onto `dstPx` (RGBA or BGRA).
 pragma(inline, true)
 void blendPixelGamma(ubyte* dstPx, bool isBgra, ubyte r, ubyte g, ubyte b, ubyte a) @trusted @nogc nothrow
@@ -96,18 +102,18 @@ void blendPixelGamma(ubyte* dstPx, bool isBgra, ubyte r, ubyte g, ubyte b, ubyte
         const uint db = srgbToLin12[dstPx[0]];
         const uint dg = srgbToLin12[dstPx[1]];
         const uint dr = srgbToLin12[dstPx[2]];
-        dstPx[0] = lin12ToSrgb[(lb * sa + db * invA + 127u) / 255u];
-        dstPx[1] = lin12ToSrgb[(lg * sa + dg * invA + 127u) / 255u];
-        dstPx[2] = lin12ToSrgb[(lr * sa + dr * invA + 127u) / 255u];
+        dstPx[0] = lin12ToSrgb[div255Fast(lb * sa + db * invA + 127u)];
+        dstPx[1] = lin12ToSrgb[div255Fast(lg * sa + dg * invA + 127u)];
+        dstPx[2] = lin12ToSrgb[div255Fast(lr * sa + dr * invA + 127u)];
     }
     else
     {
         const uint dr = srgbToLin12[dstPx[0]];
         const uint dg = srgbToLin12[dstPx[1]];
         const uint db = srgbToLin12[dstPx[2]];
-        dstPx[0] = lin12ToSrgb[(lr * sa + dr * invA + 127u) / 255u];
-        dstPx[1] = lin12ToSrgb[(lg * sa + dg * invA + 127u) / 255u];
-        dstPx[2] = lin12ToSrgb[(lb * sa + db * invA + 127u) / 255u];
+        dstPx[0] = lin12ToSrgb[div255Fast(lr * sa + dr * invA + 127u)];
+        dstPx[1] = lin12ToSrgb[div255Fast(lg * sa + dg * invA + 127u)];
+        dstPx[2] = lin12ToSrgb[div255Fast(lb * sa + db * invA + 127u)];
     }
     dstPx[3] = 255;
 }
@@ -989,70 +995,138 @@ void blitImageSurface(ref PixelSurface surf, float x, float y, float dstW, float
 
         if (placement.tiled)
         {
-            foreach (px; rowX0 .. rowX1)
+            const bool opaqueRowFast = texOpaque && aQ8 == 255 && !checkCorner;
+            if (!placement.mirrorTile)
             {
-                uint effQ8 = aQ8;
-                if (checkCorner && (px < innerX0 || px >= innerX1))
+                int startRelX = rowX0 - drawX0;
+                int sx = ((startRelX % cast(int) tw) + cast(int) tw) % cast(int) tw;
+                if (opaqueRowFast)
                 {
-                    const float d = roundedRectSdf(px + 0.5f, fpy, x, y, dstW, dstH, rad);
-                    if (d >= 0.5f)
-                        continue;
-                    const float cov = clamp(0.5f - d, 0.0f, 1.0f);
-                    effQ8 = cast(uint)(effQ8 * cov + 0.5f);
-                    if (effQ8 == 0)
-                        continue;
-                }
-
-                int relX = px - drawX0;
-                uint sx;
-                if (placement.mirrorTile)
-                {
-                    const int period = cast(int) tw * 2;
-                    int m = ((relX % period) + period) % period;
-                    if (m >= cast(int) tw)
-                        m = period - 1 - m;
-                    sx = cast(uint) m;
+                    import core.stdc.string : memcpy;
+                    const uint* tRow32 = cast(const(uint)*) tRow;
+                    uint* dRow32 = cast(uint*) dRow;
+                    int px = rowX0;
+                    while (px < rowX1)
+                    {
+                        const int run = min(rowX1 - px, cast(int) tw - sx);
+                        memcpy(dRow32 + px, tRow32 + sx, cast(size_t) run * 4);
+                        px += run;
+                        sx = 0;
+                    }
                 }
                 else
                 {
-                    const int m = ((relX % cast(int) tw) + cast(int) tw) % cast(int) tw;
-                    sx = cast(uint) m;
-                }
+                    foreach (px; rowX0 .. rowX1)
+                    {
+                        uint effQ8 = aQ8;
+                        if (checkCorner && (px < innerX0 || px >= innerX1))
+                        {
+                            const float d = roundedRectSdf(px + 0.5f, fpy, x, y, dstW, dstH, rad);
+                            if (d >= 0.5f)
+                            {
+                                if (++sx >= cast(int) tw)
+                                    sx = 0;
+                                continue;
+                            }
+                            const float cov = clamp(0.5f - d, 0.0f, 1.0f);
+                            effQ8 = cast(uint)(effQ8 * cov + 0.5f);
+                            if (effQ8 == 0)
+                            {
+                                if (++sx >= cast(int) tw)
+                                    sx = 0;
+                                continue;
+                            }
+                        }
 
-                const ubyte* sPx = tRow + sx * 4;
-                const uint sa = texOpaque ? effQ8 : ((cast(uint) sPx[3] * effQ8 + 127u) / 255u);
-                if (sa == 0)
-                    continue;
-                if (surf.isBgra)
-                    blendPixelGamma(dRow + px * 4, true, sPx[2], sPx[1], sPx[0], cast(ubyte) sa);
-                else
-                    blendPixelGamma(dRow + px * 4, false, sPx[0], sPx[1], sPx[2], cast(ubyte) sa);
+                        const ubyte* sPx = tRow + cast(size_t) sx * 4;
+                        const uint sa = texOpaque ? effQ8 : div255Fast(cast(uint) sPx[3] * effQ8 + 127u);
+                        if (sa != 0)
+                        {
+                            if (surf.isBgra)
+                                blendPixelGamma(dRow + px * 4, true, sPx[2], sPx[1], sPx[0], cast(ubyte) sa);
+                            else
+                                blendPixelGamma(dRow + px * 4, false, sPx[0], sPx[1], sPx[2], cast(ubyte) sa);
+                        }
+                        if (++sx >= cast(int) tw)
+                            sx = 0;
+                    }
+                }
+            }
+            else
+            {
+                const int period = cast(int) tw * 2;
+                int m = (((rowX0 - drawX0) % period) + period) % period;
+                foreach (px; rowX0 .. rowX1)
+                {
+                    uint effQ8 = aQ8;
+                    if (checkCorner && (px < innerX0 || px >= innerX1))
+                    {
+                        const float d = roundedRectSdf(px + 0.5f, fpy, x, y, dstW, dstH, rad);
+                        if (d >= 0.5f)
+                        {
+                            if (++m >= period)
+                                m = 0;
+                            continue;
+                        }
+                        const float cov = clamp(0.5f - d, 0.0f, 1.0f);
+                        effQ8 = cast(uint)(effQ8 * cov + 0.5f);
+                        if (effQ8 == 0)
+                        {
+                            if (++m >= period)
+                                m = 0;
+                            continue;
+                        }
+                    }
+
+                    const uint sx = m >= cast(int) tw ? cast(uint)(period - 1 - m) : cast(uint) m;
+                    const ubyte* sPx = tRow + sx * 4;
+                    const uint sa = texOpaque ? effQ8 : div255Fast(cast(uint) sPx[3] * effQ8 + 127u);
+                    if (sa != 0)
+                    {
+                        if (surf.isBgra)
+                            blendPixelGamma(dRow + px * 4, true, sPx[2], sPx[1], sPx[0], cast(ubyte) sa);
+                        else
+                            blendPixelGamma(dRow + px * 4, false, sPx[0], sPx[1], sPx[2], cast(ubyte) sa);
+                    }
+                    if (++m >= period)
+                        m = 0;
+                }
             }
         }
         else
         {
-            foreach (px; rowX0 .. rowX1)
+            if (texOpaque && aQ8 == 255 && !checkCorner)
             {
-                uint effQ8 = aQ8;
-                if (checkCorner && (px < innerX0 || px >= innerX1))
+                import core.stdc.string : memcpy;
+                const uint sx0 = cast(uint)(rowX0 - drawX0);
+                memcpy(dRow + cast(size_t) rowX0 * 4, tRow + cast(size_t) sx0 * 4,
+                    cast(size_t)(rowX1 - rowX0) * 4);
+            }
+            else
+            {
+                foreach (px; rowX0 .. rowX1)
                 {
-                    const float d = roundedRectSdf(px + 0.5f, fpy, x, y, dstW, dstH, rad);
-                    if (d >= 0.5f)
+                    uint effQ8 = aQ8;
+                    if (checkCorner && (px < innerX0 || px >= innerX1))
+                    {
+                        const float d = roundedRectSdf(px + 0.5f, fpy, x, y, dstW, dstH, rad);
+                        if (d >= 0.5f)
+                            continue;
+                        const float cov = clamp(0.5f - d, 0.0f, 1.0f);
+                        effQ8 = cast(uint)(effQ8 * cov + 0.5f);
+                        if (effQ8 == 0)
+                            continue;
+                    }
+                    const uint sx = cast(uint)(px - drawX0);
+                    const ubyte* sPx = tRow + sx * 4;
+                    const uint sa = texOpaque ? effQ8 : div255Fast(cast(uint) sPx[3] * effQ8 + 127u);
+                    if (sa == 0)
                         continue;
-                    const float cov = clamp(0.5f - d, 0.0f, 1.0f);
-                    effQ8 = cast(uint)(effQ8 * cov + 0.5f);
-                    if (effQ8 == 0)
-                        continue;
+                    if (surf.isBgra)
+                        blendPixelGamma(dRow + px * 4, true, sPx[2], sPx[1], sPx[0], cast(ubyte) sa);
+                    else
+                        blendPixelGamma(dRow + px * 4, false, sPx[0], sPx[1], sPx[2], cast(ubyte) sa);
                 }
-                const uint sx = cast(uint)(px - drawX0);
-                const ubyte* sPx = tRow + sx * 4;
-                const uint sa = texOpaque ? effQ8 : ((cast(uint) sPx[3] * effQ8 + 127u) / 255u);
-                if (sa == 0)
-                    continue;
-                if (surf.isBgra)
-                    blendPixelGamma(dRow + px * 4, true, sPx[2], sPx[1], sPx[0], cast(ubyte) sa);
-                else
-                    blendPixelGamma(dRow + px * 4, false, sPx[0], sPx[1], sPx[2], cast(ubyte) sa);
             }
         }
     }

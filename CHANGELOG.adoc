@@ -4,6 +4,14 @@ See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlan
 
 == 2026-12-19
 
+=== Subtree layout caching, interval text-wrap cache, fast raster tiling, lazy OS fonts (0.1.19)
+
+* Added O(1) subtree layout short-circuiting in `dew.layout` / `dew.node` (`_cachedX/_cachedY/_cachedW/_cachedH/_cachedScrollX/_cachedScrollY/_layoutValid`) so unchanged fixed-width/height regions (Sidebar, TopBar, StatusBar, cards) skip full relayout and only shift descendants when origin moves.
+* Upgraded `dew.layout.wrapTextLines` to slice-based zero-split wrapping with single-line fast path and added width-interval caching in `dew.cache.TextWrapCache`.
+* Optimized `dew.raster.blitImageSurface` with incremental `sx` tile stepping (zero per-pixel `%`), opaque `memcpy` row fast path, and exact mul-shift `/ 255` (`div255Fast`).
+* Added lazy OS font loading (`GetFontData` with TTC subfont matching on Windows, `fc-match` on Unix), comma-separated fallback chains, `preloadSystemFontFamily`, and `setDefaultUiFontFamily` in `dew.backend.font`.
+* Updated `dew.backend.vello_backend` (`vello-d ~>0.1.7`) with `setBackgroundColor`, `trimResizeBuffers`, redundant `resize` short-circuit, and variable-font bold `drawText(..., cmd.bold)`.
+
 === Protobuf UI probe & weak-hardware opt-out (0.1.18)
 
 * Added `protorpc` (`~>0.1.1`) dependency (default-on) and `dew.probe` (`snapshotNode`, `snapshotLayoutIssues`, `snapshotDewApp`, `findNodeByAnchor`, `dispatchDewCommand`, `DewProbeBridge` with `mixin AssertTestableUi!DewProbeBridge`).

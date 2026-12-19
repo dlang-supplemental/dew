@@ -45,6 +45,7 @@ private struct RegisteredFontFamily
 }
 
 private __gshared RegisteredFontFamily[] gExtraFamilies;
+private __gshared bool[string] gMissingFamilies;
 
 private string asciiLowerKey(const(char)[] s) @trusted
 {
@@ -52,6 +53,41 @@ private string asciiLowerKey(const(char)[] s) @trusted
     foreach (i, c; s)
         outBuf[i] = (c >= 'A' && c <= 'Z') ? cast(char)(c + 32) : c;
     return cast(string) outBuf;
+}
+
+private string trimAscii(const(char)[] s) @safe @nogc pure nothrow
+{
+    size_t a = 0;
+    size_t b = s.length;
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n' || s[a] == '"' || s[a] == '\''))
+        a++;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n' || s[b - 1] == '"' || s[b - 1] == '\''))
+        b--;
+    return (() @trusted => cast(string) s[a .. b])();
+}
+
+private int findExtraFamilyIndex(const(char)[] family) @trusted @nogc nothrow
+{
+    foreach (idx, ref fam; gExtraFamilies)
+    {
+        if (fam.key.length != family.length)
+            continue;
+        bool eq = true;
+        foreach (i; 0 .. family.length)
+        {
+            char c = family[i];
+            if (c >= 'A' && c <= 'Z')
+                c = cast(char)(c + 32);
+            if (c != fam.key[i])
+            {
+                eq = false;
+                break;
+            }
+        }
+        if (eq)
+            return cast(int) idx;
+    }
+    return -1;
 }
 
 /// Register a named UI font family (e.g. `"Google Sans"`, `"Segoe UI"`) for GPU text rendering
@@ -62,59 +98,113 @@ void registerUiFontFamily(const(char)[] family, const(ubyte)[] regularBytes,
     if (!family.length || !regularBytes.length)
         return;
     const key = asciiLowerKey(family);
-    foreach (ref fam; gExtraFamilies)
+    gMissingFamilies.remove(key);
+    const existing = findExtraFamilyIndex(family);
+    if (existing >= 0)
     {
-        if (fam.key == key)
+        ref fam = gExtraFamilies[existing];
+        fam.regularBytes = regularBytes.dup;
+        fam.regularIndex = regularIndex;
+        parseTtfMetrics(fam.regularBytes, fam.regularMetrics, fam.regularIndex);
+        if (boldBytes.length)
         {
-            fam.regularBytes = regularBytes.dup;
-            fam.regularIndex = regularIndex;
-            parseTtfMetrics(fam.regularBytes, fam.regularMetrics);
-            if (boldBytes.length)
-            {
-                fam.boldBytes = boldBytes.dup;
-                fam.boldIndex = boldIndex;
-                parseTtfMetrics(fam.boldBytes, fam.boldMetrics);
-            }
-            return;
+            fam.boldBytes = boldBytes.dup;
+            fam.boldIndex = boldIndex;
+            parseTtfMetrics(fam.boldBytes, fam.boldMetrics, fam.boldIndex);
         }
+        return;
     }
     RegisteredFontFamily entry;
     entry.key = key;
     entry.regularBytes = regularBytes.dup;
     entry.regularIndex = regularIndex;
-    parseTtfMetrics(entry.regularBytes, entry.regularMetrics);
+    parseTtfMetrics(entry.regularBytes, entry.regularMetrics, entry.regularIndex);
     if (boldBytes.length)
     {
         entry.boldBytes = boldBytes.dup;
         entry.boldIndex = boldIndex;
-        parseTtfMetrics(entry.boldBytes, entry.boldMetrics);
+        parseTtfMetrics(entry.boldBytes, entry.boldMetrics, entry.boldIndex);
     }
     gExtraFamilies ~= entry;
 }
 
-/// Look up font bytes for `family` (falling back to the global UI font if unregistered).
+/// Eagerly probe & cache a system font family (or comma-separated fallback chain) for GPU rendering.
+bool preloadSystemFontFamily(const(char)[] familyList) @trusted
+{
+    if (!familyList.length)
+        return false;
+    return resolveFamilySlot(familyList) >= 0;
+}
+
+/// Set the default UI font family from an installed OS font or previously registered family.
+bool setDefaultUiFontFamily(const(char)[] family) @trusted
+{
+    if (!family.length)
+        return false;
+    const slot = resolveFamilySlot(family);
+    if (slot < 0)
+        return false;
+    ref fam = gExtraFamilies[slot];
+    if (!fam.regularBytes.length)
+        return false;
+    gFontBytes = fam.regularBytes;
+    gFontIndex = fam.regularIndex;
+    gTriedLoad = true;
+    gRegMetrics = fam.regularMetrics;
+    if (fam.boldBytes.length)
+    {
+        gBoldFontBytes = fam.boldBytes;
+        gBoldFontIndex = fam.boldIndex;
+        gTriedBoldLoad = true;
+        gBoldMetrics = fam.boldMetrics;
+    }
+    return true;
+}
+
+private int resolveFamilySlot(const(char)[] familyList) @trusted
+{
+    size_t start = 0;
+    for (size_t i = 0; i <= familyList.length; i++)
+    {
+        if (i == familyList.length || familyList[i] == ',')
+        {
+            const name = trimAscii(familyList[start .. i]);
+            if (name.length)
+            {
+                const existing = findExtraFamilyIndex(name);
+                if (existing >= 0)
+                    return existing;
+                const key = asciiLowerKey(name);
+                if (key !in gMissingFamilies)
+                {
+                    ubyte[] regBytes;
+                    uint regIdx = 0;
+                    ubyte[] boldBytes;
+                    uint boldIdx = 0;
+                    if (tryLoadSystemFontFace(name, false, regBytes, regIdx) && regBytes.length)
+                    {
+                        tryLoadSystemFontFace(name, true, boldBytes, boldIdx);
+                        registerUiFontFamily(name, regBytes, regIdx, boldBytes, boldIdx);
+                        return findExtraFamilyIndex(name);
+                    }
+                    gMissingFamilies[key] = true;
+                }
+            }
+            start = i + 1;
+        }
+    }
+    return -1;
+}
+
+/// Look up font bytes for `family` (supports comma-separated fallback chains & lazy OS font loading).
 const(ubyte)[] uiFontBytesForFamily(const(char)[] family, bool bold = false, out uint fontIndex) @trusted
 {
     if (family.length)
     {
-        foreach (ref fam; gExtraFamilies)
+        const slot = resolveFamilySlot(family);
+        if (slot >= 0)
         {
-            if (fam.key.length != family.length)
-                continue;
-            bool eq = true;
-            foreach (i; 0 .. family.length)
-            {
-                char c = family[i];
-                if (c >= 'A' && c <= 'Z')
-                    c = cast(char)(c + 32);
-                if (c != fam.key[i])
-                {
-                    eq = false;
-                    break;
-                }
-            }
-            if (!eq)
-                continue;
+            ref fam = gExtraFamilies[slot];
             if (bold && fam.boldBytes.length)
             {
                 fontIndex = fam.boldIndex;
@@ -399,17 +489,30 @@ private uint be32(const(ubyte)[] b, size_t off) @trusted @nogc pure nothrow
         | cast(uint) b[off + 3];
 }
 
-private void parseTtfMetrics(const(ubyte)[] b, ref TtfMetrics m) @trusted @nogc nothrow
+private void parseTtfMetrics(const(ubyte)[] b, ref TtfMetrics m, uint fontIndex = 0) @trusted @nogc nothrow
 {
     m = TtfMetrics.init;
     if (b.length < 12)
         return;
     m.bytes = b;
-    const numTables = be16(b, 4);
+    size_t tableDirBase = 0;
+    if (b[0] == 't' && b[1] == 't' && b[2] == 'c' && b[3] == 'f')
+    {
+        const numFonts = be32(b, 8);
+        if (numFonts == 0 || fontIndex >= numFonts)
+            return;
+        const offPos = 12 + cast(size_t) fontIndex * 4;
+        if (offPos + 4 > b.length)
+            return;
+        tableDirBase = be32(b, offPos);
+        if (tableDirBase + 12 > b.length)
+            return;
+    }
+    const numTables = be16(b, tableDirBase + 4);
     uint headOff, hheaOff, hmtxOff, cmapOff;
     foreach (i; 0 .. numTables)
     {
-        const rec = 12 + cast(size_t) i * 16;
+        const rec = tableDirBase + 12 + cast(size_t) i * 16;
         if (rec + 16 > b.length)
             break;
         const tag = b[rec .. rec + 4];
@@ -539,6 +642,136 @@ private uint cmap12Lookup(const(ubyte)[] b, uint off, uint cp) @trusted @nogc no
     return 0;
 }
 
+version (Windows)
+{
+    import core.sys.windows.windows : HDC;
+    pragma(lib, "gdi32");
+    private extern (Windows) uint GetFontData(HDC, uint, uint, void*, uint) @nogc nothrow;
+}
+
+private bool tryLoadSystemFontFace(const(char)[] face, bool bold, out ubyte[] outBytes, out uint outIndex) @trusted
+{
+    outBytes = null;
+    outIndex = 0;
+    version (Windows)
+    {
+        import core.sys.windows.windows : CreateCompatibleDC, CreateFontW, DeleteDC, DeleteObject,
+            GetTextFaceW, SelectObject, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
+            DEFAULT_QUALITY, FF_DONTCARE, FW_BOLD, FW_NORMAL, GDI_ERROR, HDC, HFONT, OUT_TT_PRECIS;
+        import std.utf : toUTF16z;
+
+        enum uint TAG_TTCF = 0x66637474u; // 'ttcf' little-endian in GetFontData
+
+        if (face.length == 0 || face.length > 63)
+            return false;
+        auto dc = CreateCompatibleDC(null);
+        if (dc is null)
+            return false;
+        scope (exit)
+            DeleteDC(dc);
+
+        auto f = CreateFontW(-32, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0,
+            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+            DEFAULT_PITCH | FF_DONTCARE, face.toUTF16z);
+        if (f is null)
+            return false;
+        scope (exit)
+            DeleteObject(f);
+
+        auto old = SelectObject(dc, f);
+        scope (exit)
+            SelectObject(dc, old);
+
+        wchar[64] actualBuf = 0;
+        int actualLen = GetTextFaceW(dc, cast(int) actualBuf.length, actualBuf.ptr);
+        while (actualLen > 0 && actualBuf[actualLen - 1] == 0)
+            actualLen--;
+        if (actualLen <= 0)
+            return false;
+        import std.utf : toUTF8;
+        const actualName = actualBuf[0 .. actualLen].toUTF8;
+        // Reject Windows silent font substitution (e.g. returning Arial for missing Iosevka).
+        if (asciiLowerKey(actualName) != asciiLowerKey(face))
+            return false;
+
+        const ttcSize = GetFontData(dc, TAG_TTCF, 0, null, 0);
+        if (ttcSize != GDI_ERROR && ttcSize > 12)
+        {
+            auto buf = new ubyte[ttcSize];
+            if (GetFontData(dc, TAG_TTCF, 0, buf.ptr, ttcSize) == GDI_ERROR)
+                return false;
+            uint matchedIdx = 0;
+            // Match active face's first sfnt table (tag + offset) against each TTC subfont header.
+            ubyte[32] faceHdr = 0;
+            if (GetFontData(dc, 0, 0, faceHdr.ptr, cast(uint) faceHdr.length) >= 28)
+            {
+                const targetTag = faceHdr[12 .. 16];
+                const targetOff = be32(faceHdr[], 20);
+                const numFonts = be32(buf[], 8);
+                foreach (uint fi; 0 .. numFonts)
+                {
+                    const fp = 12 + cast(size_t) fi * 4;
+                    if (fp + 4 > buf.length)
+                        break;
+                    const dirOff = be32(buf[], fp);
+                    if (dirOff + 28 > buf.length)
+                        continue;
+                    if (buf[dirOff + 12 .. dirOff + 16] == targetTag && be32(buf[], dirOff + 20) == targetOff)
+                    {
+                        matchedIdx = fi;
+                        break;
+                    }
+                }
+            }
+            outBytes = buf;
+            outIndex = matchedIdx;
+            return true;
+        }
+
+        const sfntSize = GetFontData(dc, 0, 0, null, 0);
+        if (sfntSize == GDI_ERROR || sfntSize < 12)
+            return false;
+        auto buf = new ubyte[sfntSize];
+        if (GetFontData(dc, 0, 0, buf.ptr, sfntSize) == GDI_ERROR)
+            return false;
+        outBytes = buf;
+        outIndex = 0;
+        return true;
+    }
+    else
+    {
+        import std.conv : to;
+        import std.process : Config, execute;
+        import std.string : split, strip;
+
+        try
+        {
+            const pattern = bold ? (face.idup ~ ":weight=bold") : face.idup;
+            auto r = execute(["fc-match", "-f", "%{family}\t%{file}\t%{index}\n", pattern],
+                null, Config.suppressConsole);
+            if (r.status != 0)
+                return false;
+            auto parts = r.output.strip.split('\t');
+            if (parts.length < 2)
+                return false;
+            const wantLow = asciiLowerKey(face);
+            bool matched = false;
+            foreach (fam; parts[0].split(','))
+                if (asciiLowerKey(fam.strip) == wantLow)
+                    matched = true;
+            if (!matched || !exists(parts[1]))
+                return false;
+            outBytes = cast(ubyte[]) read(parts[1]);
+            outIndex = parts.length >= 3 ? to!uint(parts[2].strip) : 0;
+            return outBytes.length > 0;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+}
+
 private string environmentGet(string name) @trusted
 {
     import std.process : environment;
@@ -573,5 +806,15 @@ unittest
         if (!bold.length)
             assert(measureUiFontText("Hello World", 14, true) == measureUiFontText("Hello World", 14, false));
         assert(measureText("Hello", 14, false, null) == measureUiFontText("Hello", 14, false));
+    }
+    version (Windows)
+    {
+        uint consIdx = 0;
+        assert(preloadSystemFontFamily("Consolas"));
+        auto consBytes = uiFontBytesForFamily("Consolas", false, consIdx);
+        assert(consBytes.length > 0);
+        if (reg.length)
+            assert(consBytes != reg);
+        assert(!preloadSystemFontFamily("DefinitelyNotARealFontFamilyXYZ"));
     }
 }

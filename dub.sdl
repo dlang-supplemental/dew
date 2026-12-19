@@ -3,7 +3,7 @@ description "Modern retained-mode GUI for D: typed DSL, CTFE markup, flex layout
 authors "amdphreak"
 copyright "Copyright © 2026, dlang-supplemental contributors"
 license "BSL-1.0"
-version "0.1.18"
+version "0.1.19"
 # Keep in sync with VERSION / DEW_VERSION / git tag vX.Y.Z.
 
 targetType "library"
@@ -62,7 +62,7 @@ configuration "gpu" {
 	importPaths "source"
 	sourcePaths "source"
 	stringImportPaths "."
-	dependency "vello-d" version="~>0.1.6"
+	dependency "vello-d" version="~>0.1.7"
 	dependency "bindbc-wgpu" version="~>0.27.0"
 }
 

@@ -151,6 +151,11 @@ struct Node
     /// Layout output (computed).
     float x, y, w, h;
     bool dirty = true;
+    /// Cached subtree layout state for O(1) short-circuiting when `(w, h, scroll)` are unchanged.
+    float _cachedX = float.nan, _cachedY = float.nan;
+    float _cachedW = float.nan, _cachedH = float.nan;
+    float _cachedScrollX = float.nan, _cachedScrollY = float.nan;
+    bool _layoutValid = false;
 }
 
 /// Growable node array with sibling-list helpers.

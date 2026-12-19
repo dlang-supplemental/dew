@@ -388,11 +388,24 @@ struct TextWrapEntry
 {
     string[] lines;
     float width = 0;
+    float minW = 0;
+    float maxW = float.infinity;
+}
+
+struct TextWrapIntervalKey
+{
+    ulong textHash;
+    uint textLen;
+    uint fontSizeQ;
+    bool bold;
+    ulong familyHash;
 }
 
 struct TextWrapCache
 {
     LruCache!(TextWrapKey, TextWrapEntry) lru = LruCache!(TextWrapKey, TextWrapEntry)(2048, 4 * 1024 * 1024);
+    /// Secondary interval cache: hits across continuous horizontal resize drags without re-wrapping.
+    LruCache!(TextWrapIntervalKey, TextWrapEntry) intervalLru = LruCache!(TextWrapIntervalKey, TextWrapEntry)(1024, 2 * 1024 * 1024);
 
     static TextWrapKey makeKey(const(char)[] text, float fontSize, bool bold,
         const(char)[] fontFamily, float maxWidth) @safe @nogc pure nothrow
@@ -407,22 +420,55 @@ struct TextWrapCache
         );
     }
 
+    static TextWrapIntervalKey makeIntervalKey(const(char)[] text, float fontSize, bool bold,
+        const(char)[] fontFamily) @safe @nogc pure nothrow
+    {
+        return TextWrapIntervalKey(
+            fastStrHash64(text),
+            cast(uint) text.length,
+            cast(uint)(fontSize * 64.0f + 0.5f),
+            bold,
+            fontFamily.length ? fastStrHash64(fontFamily) : 0,
+        );
+    }
+
     TextWrapEntry* get(TextWrapKey key) @safe nothrow
     {
         return lru.get(key);
     }
 
-    TextWrapEntry* put(TextWrapKey key, string[] lines, float width) @safe nothrow
+    TextWrapEntry* getForWidth(TextWrapIntervalKey ikey, float availW) @safe nothrow
+    {
+        if (auto entry = intervalLru.get(ikey))
+        {
+            if (availW >= entry.minW && availW < entry.maxW)
+                return entry;
+        }
+        return null;
+    }
+
+    TextWrapEntry* put(TextWrapKey key, string[] lines, float width,
+        float minW = 0, float maxW = 0) @safe nothrow
     {
         size_t estBytes = 64 + lines.length * 32;
         foreach (l; lines)
             estBytes += l.length;
-        return lru.put(key, TextWrapEntry(lines, width), estBytes);
+        return lru.put(key, TextWrapEntry(lines, width, minW, maxW), estBytes);
+    }
+
+    TextWrapEntry* putInterval(TextWrapIntervalKey ikey, string[] lines, float width,
+        float minW, float maxW) @safe nothrow
+    {
+        size_t estBytes = 64 + lines.length * 32;
+        foreach (l; lines)
+            estBytes += l.length;
+        return intervalLru.put(ikey, TextWrapEntry(lines, width, minW, maxW), estBytes);
     }
 
     void clear() @safe nothrow
     {
         lru.clear();
+        intervalLru.clear();
     }
 }
 

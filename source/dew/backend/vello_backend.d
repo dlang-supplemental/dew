@@ -25,6 +25,8 @@ version (DewHeadless)
         void attach(void*, void*, uint, uint, int = 0) @safe {}
         void attachX11(void*, ulong, int, uint, uint, int = 0) @safe {}
         void attachWayland(void*, void*, uint, uint, int = 0) @safe {}
+        void setBackgroundColor(ColorRgba) @safe {}
+        void trimResizeBuffers() @safe {}
         @property bool attached() const @safe @nogc pure nothrow { return false; }
     }
     alias VelloBackend = VelloRenderBackend;
@@ -87,10 +89,25 @@ else
 
         override void resize(uint w, uint h) @trusted
         {
+            if (w == width && h == height)
+                return;
             width = w;
             height = h;
             if (ready && ctx !is null)
                 ctx.resize(w, h);
+        }
+
+        void setBackgroundColor(ColorRgba c) @trusted
+        {
+            clearColor = c;
+            if (ready && ctx !is null)
+                ctx.setBackgroundColor(c.r, c.g, c.b);
+        }
+
+        void trimResizeBuffers() @trusted
+        {
+            if (ready && ctx !is null)
+                ctx.trim();
         }
 
         override void present(ref DisplayList list, uint w, uint h) @trusted
@@ -233,7 +250,7 @@ else
                         {
                             scene.drawText(font, fontIdx, cmd.fontSize,
                                 cmd.x, cmd.y, cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
-                                cmd.text);
+                                cmd.text, cmd.bold);
                         }
                         else if (cmd.text.length)
                         {

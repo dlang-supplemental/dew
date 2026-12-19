@@ -44,77 +44,192 @@ void shiftSubtree(ref NodeStore store, NodeId id, float dx, float dy) @safe @nog
 {
     if (!id.valid || id.index >= store.length)
         return;
-    store[id].x += dx;
-    store[id].y += dy;
-    for (auto c = store[id].firstChild; c.valid; c = store[c].nextSibling)
+    ref Node n = store[id];
+    n.x += dx;
+    n.y += dy;
+    if (n._layoutValid)
+    {
+        n._cachedX += dx;
+        n._cachedY += dy;
+    }
+    for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
         shiftSubtree(store, c, dx, dy);
 }
 
-/// Word-wrap `text` into lines fitting `maxWidth` px using the active text measure (cached via `TextWrapCache`).
+/// Word-wrap `text` into lines fitting `maxWidth` px using the active text measure
+/// (slice-based zero-split wrapping with single-line fast path & width-interval cache).
 string[] wrapTextLines(const(char)[] text, float maxWidth, float fontSize, bool bold,
     const(char)[] fontFamily = null) @safe
 {
-    import std.string : splitLines, strip;
-    import std.array : split;
+    import std.string : strip;
     import std.utf : stride;
 
     if (!text.length)
         return [""];
     const limit = maxWidth > 20f ? maxWidth : 20f;
+    const ikey = TextWrapCache.makeIntervalKey(text, fontSize, bold, fontFamily);
+    if (auto ic = tlsTextWrapCache().getForWidth(ikey, limit))
+        return ic.lines;
     const cacheKey = TextWrapCache.makeKey(text, fontSize, bold, fontFamily, limit);
     if (auto cached = tlsTextWrapCache().get(cacheKey))
         return cached.lines;
 
-    string[] lines;
+    // Single-line fast path: zero splitLines / split allocations.
+    bool hasNewline = false;
+    foreach (ch; text)
+    {
+        if (ch == '\n' || ch == '\r')
+        {
+            hasNewline = true;
+            break;
+        }
+    }
+    if (!hasNewline)
+    {
+        const fullW = measureText(text, fontSize, bold, fontFamily);
+        if (fullW <= limit)
+        {
+            string[] single = [text.idup];
+            tlsTextWrapCache().put(cacheKey, single, fullW, fullW, float.infinity);
+            tlsTextWrapCache().putInterval(ikey, single, fullW, fullW, float.infinity);
+            return single;
+        }
+    }
 
-    void emitOverlong(string token, ref string cur)
+    string[] lines;
+    float longestLineW = 0;
+    float smallestOverflowW = float.infinity;
+
+    void emitOverlong(const(char)[] token, ref const(char)[] cur, ref float curW)
     {
         size_t pos = 0;
-        string chunk;
+        size_t chunkStart = 0;
+        float chunkW = 0;
         while (pos < token.length)
         {
             const step = stride(token, pos);
             const nextPos = pos + step <= token.length ? pos + step : token.length;
-            const piece = token[pos .. nextPos];
-            const cand = chunk ~ piece;
-            if (chunk.length && measureText(cand, fontSize, bold, fontFamily) > limit)
+            const cand = token[chunkStart .. nextPos];
+            const candW = measureText(cand, fontSize, bold, fontFamily);
+            if (pos > chunkStart && candW > limit)
             {
-                lines ~= chunk;
-                chunk = piece;
+                if (chunkW > longestLineW)
+                    longestLineW = chunkW;
+                if (candW < smallestOverflowW)
+                    smallestOverflowW = candW;
+                lines ~= token[chunkStart .. pos].idup;
+                chunkStart = pos;
+                chunkW = measureText(token[chunkStart .. nextPos], fontSize, bold, fontFamily);
             }
             else
-                chunk = cand;
+            {
+                chunkW = candW;
+            }
             pos = nextPos;
         }
-        cur = chunk;
+        cur = token[chunkStart .. $];
+        curW = chunkW;
     }
 
-    foreach (para; text.idup.splitLines())
+    size_t lineStart = 0;
+    for (size_t i = 0; i <= text.length; )
     {
-        if (para.strip.length == 0)
+        if (i == text.length || text[i] == '\n' || text[i] == '\r')
         {
-            lines ~= "";
-            continue;
-        }
-        string cur;
-        foreach (word; para.split(' '))
-        {
-            const candidate = cur.length ? cur ~ " " ~ word : word;
-            if (cur.length && measureText(candidate, fontSize, bold, fontFamily) > limit)
+            auto para = text[lineStart .. i];
+            if (para.strip.length == 0)
             {
-                lines ~= cur;
-                cur = "";
+                lines ~= "";
             }
-            if (!cur.length && word.length && measureText(word, fontSize, bold, fontFamily) > limit)
-                emitOverlong(word, cur);
             else
-                cur = cur.length ? cur ~ " " ~ word : word;
+            {
+                const(char)[] cur;
+                size_t curStart = 0;
+                float curW = 0;
+                size_t p = 0;
+                bool firstWord = true;
+                while (p <= para.length)
+                {
+                    size_t wEnd = p;
+                    while (wEnd < para.length && para[wEnd] != ' ')
+                        wEnd++;
+                    auto word = para[p .. wEnd];
+                    if (firstWord)
+                    {
+                        firstWord = false;
+                        const wW = word.length ? measureText(word, fontSize, bold, fontFamily) : 0;
+                        if (word.length && wW > limit)
+                        {
+                            emitOverlong(word, cur, curW);
+                            curStart = wEnd - cur.length;
+                        }
+                        else
+                        {
+                            cur = word;
+                            curStart = p;
+                            curW = wW;
+                        }
+                    }
+                    else
+                    {
+                        const(char)[] cand = cur.length ? para[curStart .. wEnd] : word;
+                        const candW = cur.length
+                            ? measureText(cand, fontSize, bold, fontFamily)
+                            : (word.length ? measureText(word, fontSize, bold, fontFamily) : 0);
+                        if (cur.length && candW > limit)
+                        {
+                            if (curW > longestLineW)
+                                longestLineW = curW;
+                            if (candW < smallestOverflowW)
+                                smallestOverflowW = candW;
+                            lines ~= cur.idup;
+                            const wW = word.length ? measureText(word, fontSize, bold, fontFamily) : 0;
+                            if (word.length && wW > limit)
+                            {
+                                emitOverlong(word, cur, curW);
+                                curStart = wEnd - cur.length;
+                            }
+                            else
+                            {
+                                cur = word;
+                                curStart = p;
+                                curW = wW;
+                            }
+                        }
+                        else
+                        {
+                            if (!cur.length)
+                                curStart = p;
+                            cur = cand;
+                            curW = candW;
+                        }
+                    }
+                    if (wEnd == para.length)
+                        break;
+                    p = wEnd + 1;
+                }
+                if (curW > longestLineW)
+                    longestLineW = curW;
+                lines ~= cur.idup;
+            }
+            if (i < text.length && text[i] == '\r' && i + 1 < text.length && text[i + 1] == '\n')
+                i += 2;
+            else
+                i++;
+            lineStart = i;
         }
-        lines ~= cur;
+        else
+        {
+            i++;
+        }
     }
     if (!lines.length)
         lines ~= "";
-    tlsTextWrapCache().put(cacheKey, lines, 0);
+    if (smallestOverflowW < longestLineW)
+        smallestOverflowW = longestLineW;
+    tlsTextWrapCache().put(cacheKey, lines, longestLineW, longestLineW, smallestOverflowW);
+    if (smallestOverflowW > longestLineW)
+        tlsTextWrapCache().putInterval(ikey, lines, longestLineW, longestLineW, smallestOverflowW);
     return lines;
 }
 
@@ -129,6 +244,8 @@ void layoutTree(ref NodeStore store, NodeId root, float viewportW, float viewpor
 private void layoutNode(ref NodeStore store, NodeId id, float x, float y,
     float availW, float availH, bool forceW = false, bool forceH = false) @safe
 {
+    import std.math : fabs;
+
     ref Node n = store[id];
     float w = forceW ? availW : n.width.resolve(availW);
     float h = forceH ? availH : n.height.resolve(availH);
@@ -150,6 +267,30 @@ private void layoutNode(ref NodeStore store, NodeId id, float x, float y,
             h = max(h, mh);
     }
 
+    // O(1) subtree short-circuit: when resolved size & scroll offsets are unchanged,
+    // shift children if only origin moved and skip full subtree relayout.
+    if (!n.dirty && n._layoutValid
+        && fabs(w - n._cachedW) < 0.01f
+        && fabs(h - n._cachedH) < 0.01f
+        && fabs(n.scrollX - n._cachedScrollX) < 0.01f
+        && fabs(n.scrollY - n._cachedScrollY) < 0.01f)
+    {
+        const float dx = x - n._cachedX;
+        const float dy = y - n._cachedY;
+        n.x = x;
+        n.y = y;
+        n.w = w;
+        n.h = h;
+        if (fabs(dx) >= 0.01f || fabs(dy) >= 0.01f)
+        {
+            for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+                shiftSubtree(store, c, dx, dy);
+        }
+        n._cachedX = x;
+        n._cachedY = y;
+        return;
+    }
+
     n.x = x;
     n.y = y;
     n.w = w;
@@ -160,6 +301,14 @@ private void layoutNode(ref NodeStore store, NodeId id, float x, float y,
         || n.kind == NodeKind.Container || n.kind == NodeKind.ScrollView
         || n.kind == NodeKind.Canvas)
         layoutChildren(store, id, forceH);
+
+    n._cachedX = n.x;
+    n._cachedY = n.y;
+    n._cachedW = n.w;
+    n._cachedH = n.h;
+    n._cachedScrollX = n.scrollX;
+    n._cachedScrollY = n.scrollY;
+    n._layoutValid = true;
 }
 
 private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width) @safe
