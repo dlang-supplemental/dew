@@ -69,6 +69,7 @@ struct Node
     AlignItems alignItems = AlignItems.Start;
     JustifyContent justifyContent = JustifyContent.Start;
     FlexWrap flexWrap = FlexWrap.NoWrap;
+    Overflow overflow = Overflow.visible;
     Transform2D transform;
     HitTestRole hitRole = HitTestRole.client;
     /// Optional anchor identifier for deep-linking & UI inspection.
@@ -102,6 +103,8 @@ struct Node
     /// Hover mouse cursor shape (set `cursorSet = true` to override kind default).
     CursorShape cursor = CursorShape.Default;
     bool cursorSet;
+    /// Optional custom Dew Cursor name (looked up in host `CursorRegistry`; falls back to `cursor`).
+    const(char)[] customCursor;
     /// Stable key to preserve focus across `NodeStore.clear()` rebuilds.
     const(char)[] focusKey;
 

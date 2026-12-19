@@ -12,6 +12,7 @@ import dew.arena;
 import dew.display_list : ColorRgba;
 import dew.icon : IconGlyph;
 import dew.resample : ImageFit;
+import dew.style : ResolvedStyle;
 
 /// Builder wrapping a `NodeId` with method chaining.
 struct Widget
@@ -124,6 +125,62 @@ struct Widget
     Widget flexWrap(FlexWrap w) @safe @nogc
     {
         n.flexWrap = w;
+        return this;
+    }
+
+    Widget overflow(Overflow o) @safe @nogc nothrow
+    {
+        n.overflow = o;
+        n.clipContent = (o == Overflow.clip);
+        return this;
+    }
+
+    Widget customCursor(const(char)[] name) @safe @nogc nothrow
+    {
+        n.customCursor = name;
+        return this;
+    }
+
+    /// Apply a resolved responsive stylesheet block to this widget.
+    Widget applyStyle(const ref ResolvedStyle s) @safe @nogc nothrow
+    {
+        if (s.hasWidth) n.width = s.width;
+        if (s.hasHeight) n.height = s.height;
+        if (s.hasMinWidth) n.minWidth = s.minWidth;
+        if (s.hasMinHeight) n.minHeight = s.minHeight;
+        if (s.hasPadding) n.padding = s.padding;
+        if (s.hasPaddingX) n.paddingX = s.paddingX;
+        if (s.hasPaddingY) n.paddingY = s.paddingY;
+        if (s.hasSpacing) n.spacing = s.spacing;
+        if (s.hasFlexGrow) n.flexGrow = s.flexGrow;
+        if (s.hasAlignItems) n.alignItems = s.alignItems;
+        if (s.hasJustifyContent) n.justifyContent = s.justifyContent;
+        if (s.hasFlexWrap) n.flexWrap = s.flexWrap;
+        if (s.hasOverflow)
+        {
+            n.overflow = s.overflow;
+            n.clipContent = (s.overflow == Overflow.clip);
+        }
+        if (s.hasFontSize) n.fontSize = s.fontSize;
+        if (s.hasBold) n.bold = s.bold;
+        if (s.hasWrap) n.wrap = s.wrap;
+        if (s.hasBackground)
+        {
+            n.bgColor = s.background;
+            n.fillBackground = true;
+        }
+        if (s.hasColor)
+        {
+            n.fgColor = s.color;
+            n.fgColorSet = true;
+        }
+        if (s.hasCursor)
+        {
+            n.cursor = s.cursor;
+            n.cursorSet = true;
+        }
+        if (s.hasCustomCursor)
+            n.customCursor = s.customCursor;
         return this;
     }
 
@@ -457,6 +514,14 @@ struct UiBuilder
         return w;
     }
 
+    /// Automatic reflowing `div`-like row box that wraps children cleanly onto new lines.
+    Widget flowBox(Widget[] kids...) return @safe
+    {
+        auto w = hstack(kids);
+        w.flexWrap(FlexWrap.Wrap).width(Length.percent(100)).alignItems(AlignItems.Start);
+        return w;
+    }
+
     Widget container(Widget[] kids...) return @safe
     {
         auto w = make(NodeKind.Container);
@@ -554,6 +619,12 @@ Widget VStack(Widget[] kids...) @safe
 Widget HStack(Widget[] kids...) @safe
 {
     return ui.hstack(kids);
+}
+
+/// Automatic reflowing `div`-like row box (`FlexWrap.Wrap`, full width, top-aligned rows).
+Widget FlowBox(Widget[] kids...) @safe
+{
+    return ui.flowBox(kids);
 }
 
 Widget Container(Widget[] kids...) @safe

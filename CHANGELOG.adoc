@@ -4,6 +4,15 @@ See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlan
 
 == 2026-12-18
 
+=== FlowBox reflow, responsive styles, A2UI runtime, and Dew Cursor exporters (0.1.17)
+
+* Added `Overflow` (`visible`, `clip`), `Widget.overflow`, `FlowBox` (`div`-like wrapping row box), width-aware `measureIntrinsicHeight` for nested stacks/wrapped text, and fixed `forceChildH` / `layoutWrappedRow` / auto-height `HStack` vertical alignment so wrapped text and button groups push siblings down instead of overlapping or overflowing (`layout.d`).
+* Added `dew.responsive` (`SizeClass`: `mobile`, `tablet`, `desktop`, `uhd`, DPI-aware `ViewportMetrics` separating logical and raw pixels, `SizeCaseDef`, `SizeCaseRegistry` with nested custom size-cases and cycle checks).
+* Added `dew.style` (CTFE + runtime `.dewstyle` parser/resolver with explicit aliased file imports `use "path" as alias`, explicit `apply alias.section` composition, reusable named `size-case` definitions, and arbitrarily nested `case` blocks) and `Widget.applyStyle`.
+* Added `dew.a2ui` (runtime A2UI JSON surface/component/data-model interpreter with responsive `StyleSheet` rules, logical-pixel evaluation, and `{{key}}` data binding).
+* Added `dew.cursor` (canonical `.dewcursor.kdl` cursor spec with multi-DPI sizes, hotspots, light/dark variants, contrast halo outline, animated frames, transparent `SoftwareBackend` rasterization, and pure-D exporters for Windows `.cur`/`.ani`, Freedesktop `Xcursor`, macOS cursor bundles, and Web CSS/SVG), plus `Node.customCursor` and `PointerRouter.hoveredCustomCursor`.
+* Updated `SoftwareBackend` to respect `list.clearColor.a` for transparent rasterization.
+
 === Context menu dispatch, min-size layout bounds, and Vello font measurement alignment (0.1.16)
 
 * Added `ContextMenuHandler`, `Node.onContextMenu`, `Widget.onContextMenu`, and `PointerRouter.dispatchContextMenu(store, root, x, y)` (walking deepest-first and passing root logical coordinates).

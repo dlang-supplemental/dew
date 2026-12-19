@@ -150,6 +150,22 @@ struct PointerRouter
         return cursorAtPoint(store, root, x, y);
     }
 
+    /// Query custom Dew Cursor name under `(x, y)` (captured drag target overrides hover).
+    const(char)[] hoveredCustomCursor(ref NodeStore store, NodeId root, float x, float y) @safe
+    {
+        foreach (ref s; slots)
+        {
+            if (s.occupied && s.target.valid && s.target.index < store.length)
+            {
+                if (store[s.target].customCursor.length)
+                    return store[s.target].customCursor;
+            }
+        }
+        if (!root.valid)
+            return null;
+        return customCursorAtPoint(store, root, x, y);
+    }
+
     bool dispatch(ref NodeStore store, NodeId root, PointerEvent ev) @safe
     {
         if (!root.valid)
@@ -444,6 +460,22 @@ private CursorShape cursorAtPoint(ref NodeStore store, NodeId id, float x, float
             return cc;
     }
     return resolveNodeCursor(n);
+}
+
+private const(char)[] customCursorAtPoint(ref NodeStore store, NodeId id, float x, float y) @safe
+{
+    ref Node n = store[id];
+    float lx = x, ly = y;
+    n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
+    if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
+        return null;
+    for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+    {
+        const cc = customCursorAtPoint(store, c, lx, ly);
+        if (cc.length)
+            return cc;
+    }
+    return n.customCursor;
 }
 
 private bool deliverWheel(ref NodeStore store, NodeId id, WheelEvent ev) @safe

@@ -201,8 +201,90 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
     case NodeKind.Custom:
         return n.fontSize + n.padY * 2;
     case NodeKind.VStack:
-    case NodeKind.HStack:
     case NodeKind.Container:
+        {
+            const innerW = max(0.0f, width - n.padX * 2);
+            float sumH = 0;
+            size_t count = 0;
+            for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+            {
+                ref Node ch = store[c];
+                float h = ch.height.resolve(0);
+                if (isNaN(h))
+                {
+                    float cw = ch.width.resolve(innerW);
+                    if (isNaN(cw))
+                        cw = innerW;
+                    h = measureIntrinsicHeight(store, c, cw);
+                }
+                const mh = ch.minHeight.resolve(0);
+                if (!isNaN(mh))
+                    h = max(h, mh);
+                sumH += h;
+                count++;
+            }
+            const gaps = count > 1 ? n.spacing * (count - 1) : 0;
+            return sumH + gaps + n.padY * 2;
+        }
+    case NodeKind.HStack:
+        {
+            const innerW = max(0.0f, width - n.padX * 2);
+            if (n.flexWrap == FlexWrap.Wrap && innerW > 0)
+            {
+                float x = 0, y = 0, rowH = 0, totalH = 0;
+                for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+                {
+                    ref Node ch = store[c];
+                    float cw = ch.width.resolve(innerW);
+                    if (isNaN(cw))
+                        cw = measureMainAuto(store, c, Axis.Horizontal);
+                    if (cw > innerW && ((ch.kind == NodeKind.Text && ch.wrap)
+                        || ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container
+                        || ch.kind == NodeKind.HStack))
+                        cw = innerW;
+                    float chh = ch.height.resolve(0);
+                    if (isNaN(chh))
+                        chh = measureIntrinsicHeight(store, c, cw);
+                    const mh = ch.minHeight.resolve(0);
+                    if (!isNaN(mh))
+                        chh = max(chh, mh);
+                    if (x > 0 && x + cw > innerW)
+                    {
+                        y += rowH + n.spacing;
+                        totalH = y;
+                        x = 0;
+                        rowH = 0;
+                    }
+                    x += cw + n.spacing;
+                    rowH = max(rowH, chh);
+                    totalH = max(totalH, y + rowH);
+                }
+                return totalH + n.padY * 2;
+            }
+            float maxH = 0;
+            for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+            {
+                ref Node ch = store[c];
+                float chh = ch.height.resolve(0);
+                if (isNaN(chh))
+                {
+                    float cw = ch.width.resolve(innerW);
+                    if (isNaN(cw))
+                    {
+                        if (ch.flexGrow > 0)
+                            cw = innerW;
+                        else
+                            cw = measureMainAuto(store, c, Axis.Horizontal);
+                    }
+                    chh = measureIntrinsicHeight(store, c, cw);
+                }
+                const mh = ch.minHeight.resolve(0);
+                if (!isNaN(mh))
+                    chh = max(chh, mh);
+                maxH = max(maxH, chh);
+            }
+            return maxH + n.padY * 2;
+        }
     case NodeKind.ScrollView:
         return n.padY * 2;
     }
@@ -264,7 +346,11 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         {
             if (axis == Axis.Horizontal && ch.flexGrow > 0)
                 main = isNaN(minMain) ? 0 : minMain;
-            else if (axis == Axis.Vertical && ch.kind == NodeKind.Text && ch.wrap)
+            else if (axis == Axis.Vertical && ch.flexGrow > 0 && ch.kind != NodeKind.ScrollView)
+                main = isNaN(minMain) ? 0 : minMain;
+            else if (axis == Axis.Vertical && ((ch.kind == NodeKind.Text && ch.wrap)
+                || ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container
+                || ch.kind == NodeKind.HStack))
             {
                 float crossW = ch.width.resolve(innerW);
                 if (isNaN(crossW))
@@ -314,6 +400,8 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         {
             if (ch.kind == NodeKind.Icon)
                 cross = ch.iconSize + (axis == Axis.Horizontal ? ch.padY : ch.padX) * 2;
+            else if (axis == Axis.Horizontal && ch.kind == NodeKind.Text && ch.wrap)
+                cross = measureIntrinsicHeight(store, kids[i], main);
             else if (ch.kind == NodeKind.Text || ch.kind == NodeKind.Button
                 || ch.kind == NodeKind.TextField || ch.kind == NodeKind.CheckBox)
                 cross = axis == Axis.Horizontal
@@ -361,7 +449,7 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
                 || (p.alignItems == AlignItems.Stretch && p.height.kind != Length.Kind.Auto)
                 || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container && ch.kind != NodeKind.HStack))
             : (ch.height.kind != Length.Kind.Auto || ch.flexGrow > 0 || stretchSingleChild
-                || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container));
+                || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container && ch.kind != NodeKind.HStack));
         layoutNode(store, kids[i], cx, cy, cw, chh, true, forceChildH);
 
         // If a child VStack/Container expanded vertically during layout (e.g. wrapped text), use actual laid-out main size!
@@ -371,15 +459,35 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         contentMain += actualMain + (i + 1 < count ? p.spacing : 0);
     }
 
-    // Two-pass equal-height equalization for auto-height HStack with AlignItems.Stretch
-    if (axis == Axis.Horizontal && p.alignItems == AlignItems.Stretch && p.height.kind == Length.Kind.Auto)
+    // Grow and re-align children for auto-height HStack (covers wrapped text, nested stacks, Stretch/Center/End).
+    if (axis == Axis.Horizontal && !forceH && p.height.kind == Length.Kind.Auto)
     {
         float maxChildH = 0;
         foreach (kid; kids)
             maxChildH = max(maxChildH, store[kid].h);
-        if (!forceH)
-            p.h = maxChildH + p.padY * 2;
-        const targetH = forceH ? innerH : maxChildH;
+        p.h = maxChildH + p.padY * 2;
+        const targetH = maxChildH;
+        const scrollOffY = p.kind == NodeKind.ScrollView ? -p.scrollY : 0;
+        foreach (kid; kids)
+        {
+            ref Node ch = store[kid];
+            if (p.alignItems == AlignItems.Stretch)
+            {
+                if (ch.height.kind == Length.Kind.Auto && ch.h + 0.25f < targetH)
+                    layoutNode(store, kid, ch.x, p.y + p.padY + scrollOffY, ch.w, targetH, true, true);
+            }
+            else
+            {
+                const desiredY = alignCross(p.y + p.padY, targetH, ch.h, p.alignItems) + scrollOffY;
+                const dy = desiredY - ch.y;
+                if (dy > 0.25f || dy < -0.25f)
+                    shiftSubtree(store, kid, 0, dy);
+            }
+        }
+    }
+    else if (axis == Axis.Horizontal && p.alignItems == AlignItems.Stretch && p.height.kind == Length.Kind.Auto)
+    {
+        const targetH = innerH;
         foreach (kid; kids)
         {
             ref Node ch = store[kid];
@@ -408,13 +516,23 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
 
     void finalizeRow(size_t endIdx)
     {
-        if (p.alignItems == AlignItems.Stretch && rowH > 0)
+        if (rowH <= 0)
+            return;
+        foreach (j; rowStart .. endIdx)
         {
-            foreach (j; rowStart .. endIdx)
+            ref Node rch = store[kids[j]];
+            if (p.alignItems == AlignItems.Stretch)
             {
-                ref Node rch = store[kids[j]];
                 if (rch.height.kind == Length.Kind.Auto && rch.h + 0.25f < rowH)
                     layoutNode(store, kids[j], rch.x, rch.y, rch.w, rowH, true, true);
+            }
+            else if (p.alignItems == AlignItems.Center || p.alignItems == AlignItems.End)
+            {
+                const rowTop = innerY + y - p.scrollY;
+                const desiredY = alignCross(rowTop, rowH, rch.h, p.alignItems);
+                const dy = desiredY - rch.y;
+                if (dy > 0.25f || dy < -0.25f)
+                    shiftSubtree(store, kids[j], 0, dy);
             }
         }
     }
@@ -425,11 +543,17 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
         float main = ch.width.resolve(innerW);
         if (isNaN(main))
             main = measureMainAuto(store, kid, Axis.Horizontal);
+        if (main > innerW && innerW > 0 && ((ch.kind == NodeKind.Text && ch.wrap)
+            || ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container
+            || ch.kind == NodeKind.HStack))
+            main = innerW;
         float cross = ch.height.resolve(innerH);
         if (isNaN(cross))
             cross = ch.kind == NodeKind.Icon
                 ? ch.iconSize + ch.padY * 2
-                : ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padY * 2;
+                : (ch.kind == NodeKind.Text && ch.wrap
+                    ? measureIntrinsicHeight(store, kid, main)
+                    : ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padY * 2);
 
         if (x > 0 && x + main > innerW)
         {
@@ -443,9 +567,10 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
         const cx = innerX + x - p.scrollX;
         const cy = innerY + y - p.scrollY;
         const forceWrapH = ch.height.kind != Length.Kind.Auto
-            || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container);
+            || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container
+                && ch.kind != NodeKind.HStack && !(ch.kind == NodeKind.Text && ch.wrap));
         layoutNode(store, kid, cx, cy, main, cross, true, forceWrapH);
-        x += main + p.spacing;
+        x += store[kid].w + p.spacing;
         rowH = max(rowH, store[kid].h);
         contentH = max(contentH, y + rowH);
     }
@@ -705,4 +830,60 @@ unittest
     assert(store[id1].w >= 105f);
     assert(store[id2].w >= 80f);
     assert(store[id3].w >= 80f);
+}
+
+unittest
+{
+    import dew.dsl;
+    import dew.inspect : auditLayout, LayoutIssueKind;
+    import dew.display_list : DisplayList;
+    import dew.paint_pass : paintTree;
+
+    UiBuilder ui;
+    beginUi(ui);
+    scope (exit) endUi();
+
+    // 1. VStack(headerWithWrappedText, ScrollView.flexGrow(1)) at 760x520 must NEVER overflow bottom
+    auto header = VStack(
+        Text("Appearance").fontSize(20).bold(),
+        Text("Color theme, UI zoom scaling, scrollbar behavior, and layout inspector overlay controls.").fontSize(12).wrap(true).width(Length.percent(100))
+    ).spacing(6).padding(24).width(Length.percent(100)).alignItems(AlignItems.Stretch);
+    auto sv = ScrollView(Text("Body").fontSize(13)).flexGrow(1).width(Length.percent(100));
+    auto root = VStack(header, sv).width(Length.percent(100)).height(Length.percent(100)).alignItems(AlignItems.Stretch);
+    layoutTree(ui.store, root.id, 495, 520);
+    assert(ui.store[sv.id].y + ui.store[sv.id].h <= 520.5f);
+
+    // 2. Wrapped Text inside HStack expands HStack height & pushes sibling below
+    ui.beginFrame();
+    auto longTxt = Text("AaBbCc 0123 — Crisp subpixel typography & icon stroke preview line").fontSize(13).wrap(true).flexGrow(1);
+    auto hrow = HStack(Text("IC").width(40), longTxt).spacing(8).padding(8).width(Length.percent(100)).alignItems(AlignItems.Center);
+    auto after = Text("Sibling below").fontSize(13);
+    auto card = VStack(hrow, after).spacing(8).padding(8).width(220);
+    layoutTree(ui.store, card.id, 220, 400);
+    assert(ui.store[after.id].y >= ui.store[hrow.id].y + ui.store[hrow.id].h - 0.1f);
+    assert(ui.store[hrow.id].h > 30f);
+
+    // 3. FlowBox wraps buttons onto multiple rows inside VStack and pushes sibling down with 0 overflow
+    ui.beginFrame();
+    auto fb = FlowBox(
+        Button("Zoom Out (-)").paddingXY(10, 5).height(28),
+        Button("Reset (100%)").paddingXY(10, 5).height(28),
+        Button("Zoom In (+)").paddingXY(10, 5).height(28),
+        Button("Toggle Layout Inspector (F12)").paddingXY(10, 5).height(28)
+    ).spacing(8);
+    auto tail = Text("Below FlowBox").fontSize(13);
+    auto wrapCard = VStack(fb, tail).spacing(8).padding(12).width(320).alignItems(AlignItems.Stretch);
+    layoutTree(ui.store, wrapCard.id, 320, 400);
+    assert(ui.store[fb.id].h > 50f);
+    assert(ui.store[tail.id].y >= ui.store[fb.id].y + ui.store[fb.id].h - 0.1f);
+    DisplayList dl;
+    paintTree(ui.store, wrapCard.id, dl);
+    auto issues = auditLayout(ui.store, wrapCard.id, dl);
+    foreach (ref iss; issues)
+        assert(iss.kind != LayoutIssueKind.childOverflowParent && iss.kind != LayoutIssueKind.textOverflowBottom, iss.detail);
+
+    // 4. Overflow.clip sets clipContent cleanly
+    ui.beginFrame();
+    auto clipped = Container().overflow(Overflow.clip);
+    assert(ui.store[clipped.id].overflow == Overflow.clip && ui.store[clipped.id].clipContent);
 }

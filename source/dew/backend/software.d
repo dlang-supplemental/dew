@@ -48,7 +48,7 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
 
         auto surf = PixelSurface(pixels.ptr, width, height, width * 4, false, clipStack[0]);
         if (list.hasClearColor)
-            clearSurface(surf, list.clearColor.r, list.clearColor.g, list.clearColor.b, 255);
+            clearSurface(surf, list.clearColor.r, list.clearColor.g, list.clearColor.b, list.clearColor.a);
         else
             clearSurface(surf, 40, 40, 44, 255);
 

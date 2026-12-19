@@ -71,6 +71,13 @@ enum FlexWrap : ubyte
     Wrap,
 }
 
+/// Box overflow / containment behavior (`visible` preserves unclipped focus rings/shadows; `clip` contains children).
+enum Overflow : ubyte
+{
+    visible,
+    clip,
+}
+
 /// Window frame mode for desktop hosts (`native_` OS titlebar vs `rimless` custom chrome).
 enum WindowChromeMode : ubyte
 {
