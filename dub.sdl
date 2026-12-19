@@ -62,7 +62,7 @@ configuration "gpu" {
 	importPaths "source"
 	sourcePaths "source"
 	stringImportPaths "."
-	dependency "vello-d" version="~>0.1.5"
+	dependency "vello-d" version="~>0.1.6"
 	dependency "bindbc-wgpu" version="~>0.27.0"
 }
 
