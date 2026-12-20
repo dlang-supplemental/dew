@@ -10,6 +10,16 @@ public import dew.input : ClickHandler, ContextMenuHandler, PointerHandler, KeyH
 public import dew.display_list : ColorRgba;
 public import dew.icon : IconGlyph;
 public import dew.resample : ImageFit;
+public import dew.background : Background, BackgroundLayer, BackgroundLayerKind;
+
+/// Per-`ScrollView` overscroll bounceback policy (inherits engine default unless overridden).
+enum OverscrollPolicy : ubyte
+{
+    inheritDefault,
+    none,
+    appleRubberBand,
+    androidStretch,
+}
 
 enum NodeKind : ubyte
 {
@@ -118,8 +128,15 @@ struct Node
     /// ScrollView content offset (positive = content shifted up/left).
     float scrollX = 0;
     float scrollY = 0;
+    /// Visual overscroll displacement (px) for rubber-band / stretch bounceback (0 at rest).
+    float overscrollY = 0;
+    OverscrollPolicy overscrollPolicy = OverscrollPolicy.inheritDefault;
     /// Clip children to the node's box when painting (ScrollView defaults on).
     bool clipContent;
+
+    /// Optional layered background stack with per-layer & group-level brightness/exposure/opacity.
+    bool hasBackground;
+    Background background;
 
     /// MeshView / background image: RGBA8 buffer composited via ImageBlit.
     const(ubyte)[] meshPixels;

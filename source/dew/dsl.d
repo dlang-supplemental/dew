@@ -12,6 +12,7 @@ import dew.arena;
 import dew.display_list : ColorRgba;
 import dew.icon : IconGlyph;
 import dew.resample : ImageFit;
+import dew.background : Background;
 import dew.style : ResolvedStyle;
 
 /// Builder wrapping a `NodeId` with method chaining.
@@ -327,6 +328,21 @@ struct Widget
         n.imageAlignX = alignX;
         n.imageAlignY = alignY;
         n.imageTileScale = tileScale;
+        return this;
+    }
+
+    /// Attach a layered `Background` stack with per-layer and group-level `opacity`, `brightness`, and `exposure`.
+    Widget background(Background bg) @safe nothrow
+    {
+        n.hasBackground = !bg.empty();
+        n.background = bg;
+        return this;
+    }
+
+    /// Override overscroll bounceback behavior for this `ScrollView`.
+    Widget overscroll(OverscrollPolicy policy) @safe @nogc nothrow
+    {
+        n.overscrollPolicy = policy;
         return this;
     }
 

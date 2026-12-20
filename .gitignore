@@ -60,6 +60,11 @@ MEMORIES.md
 !scripts/**
 !.github/
 !.github/**
+!skills/
+!skills/**
+!docs/
+docs/*
+!docs/agent-guide.adoc
 !.gitignore
 # Re-ignore build outputs under allowed trees
 examples/**/*.exe

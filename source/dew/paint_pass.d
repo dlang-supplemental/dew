@@ -2,6 +2,7 @@
 module dew.paint_pass;
 
 import dew.node;
+import dew.background : paintBackground;
 import dew.display_list;
 import dew.icon;
 import dew.layout : wrapTextLines;
@@ -61,7 +62,9 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
     case NodeKind.ScrollView:
     case NodeKind.Spacer:
     case NodeKind.Custom:
-        if (n.fillBackground)
+        if (n.hasBackground && !n.background.empty())
+            paintBackground(list, n.x, n.y, n.w, n.h, 0, n.background);
+        else if (n.fillBackground)
             list.fillRect(n.x, n.y, n.w, n.h, n.bgColor);
         break;
     case NodeKind.Icon:

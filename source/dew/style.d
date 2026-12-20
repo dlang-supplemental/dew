@@ -52,6 +52,12 @@ struct ResolvedStyle
     bool wrap;
     bool hasBackground;
     ColorRgba background;
+    bool hasBackgroundOpacity;
+    float backgroundOpacity = 1.0f;
+    bool hasBackgroundBrightness;
+    float backgroundBrightness = 1.0f;
+    bool hasBackgroundExposure;
+    float backgroundExposure = 0.0f;
     bool hasColor;
     ColorRgba color;
     bool hasDirection;
@@ -80,6 +86,9 @@ struct ResolvedStyle
         if (other.hasBold) { hasBold = true; bold = other.bold; }
         if (other.hasWrap) { hasWrap = true; wrap = other.wrap; }
         if (other.hasBackground) { hasBackground = true; background = other.background; }
+        if (other.hasBackgroundOpacity) { hasBackgroundOpacity = true; backgroundOpacity = other.backgroundOpacity; }
+        if (other.hasBackgroundBrightness) { hasBackgroundBrightness = true; backgroundBrightness = other.backgroundBrightness; }
+        if (other.hasBackgroundExposure) { hasBackgroundExposure = true; backgroundExposure = other.backgroundExposure; }
         if (other.hasColor) { hasColor = true; color = other.color; }
         if (other.hasDirection) { hasDirection = true; direction = other.direction; }
         if (other.hasCursor) { hasCursor = true; cursor = other.cursor; }
@@ -642,6 +651,18 @@ private bool applyProp(ref ResolvedStyle s, string key, string val) @safe pure
             return false;
         s.hasBackground = true;
         s.background = col;
+        return true;
+    case "background-opacity":
+        s.hasBackgroundOpacity = true;
+        s.backgroundOpacity = parseFloatPx(val);
+        return true;
+    case "background-brightness":
+        s.hasBackgroundBrightness = true;
+        s.backgroundBrightness = parseFloatPx(val);
+        return true;
+    case "background-exposure":
+        s.hasBackgroundExposure = true;
+        s.backgroundExposure = parseFloatPx(val);
         return true;
     case "color":
         ColorRgba col;

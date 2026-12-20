@@ -1,0 +1,68 @@
+= Dew Agent Usage Guide (Modern Alternatives to MCP)
+
+`dew` is designed to be driven by AI coding agents using **CLI + Agent Skills (`SKILL.md` + `--json`)**, **Code Mode / typed D scripts**, and **`protorpc` direct IPC** — without deploying a local stdio MCP wrapper daemon.
+
+== Why not a local wrapper MCP?
+
+* Local coding harnesses already have native shell access.
+* Progressive disclosure via `skills/dew/SKILL.md` loads concise usage guidance only when relevant instead of inflating every turn with dozens of JSON tool schemas.
+* Headless `SoftwareBackend` + `dew.inspect.auditLayout` + one-shot `--json` CLI probes exit immediately with zero background daemon fan-out.
+
+== Protocol Decision Matrix for Dew Apps
+
+[cols="1,2,2"]
+|===
+| Pattern | Best fit in Dew apps | Artifact / API
+
+| **CLI + Agent Skill**
+| Local builds, `dub test`, `--self-test`, `--bench`, `--dump-shots`, FreeCLI app verbs (`--json`)
+| `skills/dew/SKILL.md`
+
+| **Code Mode (Typed Scripts)**
+| Generating multi-screen layouts or migrating UIs across the 13 `dew.adapters` formats
+| `dew.dsl`, `dew.markup.ctfe`, `dew.adapters`
+
+| **`protorpc` Direct IPC**
+| Live interactive cross-app automation (e.g., Font Browser ↔ Vibrato) or `@probeAnchor` test harnesses
+| `dew.probe` (`DewProbeBridge`) over `pipe://` / `unix://` / `mem://`
+
+| **UTCP**
+| Apps that already expose HTTP/REST or WebSocket control surfaces
+| Static `utcp.json` manual
+|===
+
+== Layered Background API (`dew.background`)
+
+Use `Background` + `BackgroundLayer` instead of manual dark overlay rectangles:
+
+[source,d]
+----
+auto bg = Background(
+    BackgroundLayer.solid(cardColor),
+    BackgroundLayer.image(pixels, w, h, ImageFit.tile)
+        .withBrightness(0.2f)
+        .withExposure(-0.5f)
+        .withOpacity(0.6f),
+).withBrightness(1.0f);
+
+auto panel = Container(children).background(bg);
+----
+
+* `withBrightness(v)`: intuitive sRGB luminance multiplier (`0.2` = 20% brightness).
+* `withExposure(ev)`: photographic EV stops in linear light (`2^ev`).
+* `withOpacity(a)`: alpha multiplier (`0.0` .. `1.0`).
+* Image buffers are tone-mapped once and LRU-cached so GPU (`override_image`) and CPU (`memcpy`) stay fast.
+
+== Responsive `.dewstyle` Properties
+
+`.dewstyle` supports `background-opacity`, `background-brightness`, and `background-exposure` alongside `background`, `padding`, `spacing`, `direction`, `flex-wrap`, and `overflow`.
+
+== Headless Verification
+
+[source,powershell]
+----
+dub test --compiler=ldc2
+dub build --config=gpu --compiler=ldc2
+----
+
+Use `dew.inspect.auditLayout` in unit tests and `--dump-shots=<dir>` for visual verification of Light/Dark themes and DPI scaling.

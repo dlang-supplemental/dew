@@ -4,6 +4,13 @@ See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlan
 
 == 2026-12-20
 
+=== Layered Background API, overscroll policy, and agent usage guide (0.1.21)
+
+* Added `dew.background` (`Background`, `BackgroundLayer`, `applyPhotographicTone`, `toneMapImageRgba8`, `paintBackground`) supporting stacked solid/gradient/image layers with both per-layer and group-level `opacity`, CSS-intuitive `brightness`, and linear-light EV `exposure`, backed by a bounded LRU tone-map cache for zero per-frame recomputation.
+* Added `Background` & `OverscrollPolicy` (`inheritDefault`, `none`, `appleRubberBand`, `androidStretch`) + `overscrollY` to `dew.node`, `Widget.background` / `Widget.overscroll` to `dew.dsl`, `background-opacity`/`background-brightness`/`background-exposure` to `dew.style`, and `paintBackground` dispatch in `dew.paint_pass`.
+* Updated `gpu` configuration dependency to `vello-d ~>0.1.8` (cross-platform bucketed targets + 1:1 blit on Vulkan/Metal/DX12).
+* Added modern MCP-alternative agent usage guides: `skills/dew/SKILL.md` and `docs/agent-guide.adoc`.
+
 === Hybrid layout engine, @nogc ArenaUi, and 13 format adapters (0.1.20)
 
 * Hardened `dew.arena.Arena` as `@trusted @nogc nothrow` with `allocArray`, `dupSlice`, `bytesUsed`, and `bytesCapacity`, and added optional arena-backed `NodeStore` allocation (`attachArena`, `allocArena`, `clearArena`).

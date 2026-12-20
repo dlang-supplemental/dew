@@ -16,3 +16,6 @@ Project facts for agents. Workstation/env facts live only in `$CODE_ROOT/MEMORIE
 - DUB versions: keep `version` in `dub.sdl` in sync with `VERSION` / `DEW_VERSION` / tag `vX.Y.Z`
 - Registry metadata in `assets/`; categories: `library.gui`, `library.graphics`, `library.nogc`
 - Version source of truth: `VERSION` + git tag `vX.Y.Z` (also keep `DEW_VERSION` in sync for `import`)
+- Agent usage guide (modern MCP alternatives): `skills/dew/SKILL.md` and `docs/agent-guide.adoc`
+- Layered backgrounds (`dew.background`): `Background` / `BackgroundLayer` with per-layer and group `opacity`, `brightness`, and EV `exposure`
+- Cross-platform GPU resize: `vello-d ~>0.1.8` uses 256px-bucketed render targets + 1:1 blit on DX12, Vulkan, and Metal
