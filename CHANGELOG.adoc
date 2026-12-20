@@ -4,6 +4,12 @@ See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlan
 
 == 2026-12-20
 
+=== Resolution-aware UI zoom bounds & Win32 GDI+ smooth text fallback (0.1.22)
+
+* Added `ZoomBounds` and `computeZoomBoundsForDisplay(monitorPhysW, monitorPhysH, osScale)` in `dew.scale` so `<1080p` displays contract zoom bounds and `1440p`/`4K`/`5K`/`8K` displays extend zoom bounds relative to the `1080p` `0.6x..2.5x` baseline.
+* Updated `dew.app.App` with `displayWidthPx`, `displayHeightPx`, `hasDisplayResolution`, `zoomBounds`, `setDisplayResolution(physW, physH)`, and dynamic `minZoom`/`maxZoom` properties recomputed across `setContentScale` and `syncFromFramebuffer`.
+* Added `dew.backend.win32_text` (dynamically loaded `gdiplus.dll` with zero extra linker flags): `Win32GdiVariableFontSmoothCutoffPx = 28`, `registerWin32SmoothFontFile`, `drawWin32SmoothText`, `drawWin32SmoothTextW`, and `drawWin32SmoothTextColorRef` to restore smooth ClearType/anti-aliased rendering on OpenType variable fonts (`GoogleSans.ttf`) where closed-source Windows `win32k` GDI `TextOutW` silently drops smoothing at `px >= 28`.
+
 === Layered Background API, overscroll policy, and agent usage guide (0.1.21)
 
 * Added `dew.background` (`Background`, `BackgroundLayer`, `applyPhotographicTone`, `toneMapImageRgba8`, `paintBackground`) supporting stacked solid/gradient/image layers with both per-layer and group-level `opacity`, CSS-intuitive `brightness`, and linear-light EV `exposure`, backed by a bounded LRU tone-map cache for zero per-frame recomputation.

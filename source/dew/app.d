@@ -29,9 +29,24 @@ struct App
     ScaleFactor contentScale; // default 1x1
     /// User-controlled zoom multiplier (Ctrl++ / Ctrl+- / Settings). Default 1×.
     float userZoom = 1.0f;
-    enum float minZoom = 0.6f;
-    enum float maxZoom = 2.5f;
+    /// Active monitor physical resolution (0 = unknown → 1080p baseline bounds).
+    uint displayWidthPx = 0;
+    uint displayHeightPx = 0;
+    bool hasDisplayResolution = false;
+    ZoomBounds zoomBounds;
+    enum float defaultMinZoom = 0.6f;
+    enum float defaultMaxZoom = 2.5f;
     enum float zoomStep = 0.1f;
+
+    @property float minZoom() const @safe @nogc pure nothrow
+    {
+        return zoomBounds.minZoom > 0 ? zoomBounds.minZoom : defaultMinZoom;
+    }
+
+    @property float maxZoom() const @safe @nogc pure nothrow
+    {
+        return zoomBounds.maxZoom > 0 ? zoomBounds.maxZoom : defaultMaxZoom;
+    }
     /// Optional live probe; when non-null, `frame()` refreshes `contentScale`.
     ContentScaleSource scaleSource;
     RenderBackend backend;
@@ -60,12 +75,31 @@ struct App
         return ScaleFactor(contentScale.x * z, contentScale.y * z);
     }
 
+    void setDisplayResolution(uint physW, uint physH) @safe @nogc nothrow
+    {
+        displayWidthPx = physW;
+        displayHeightPx = physH;
+        hasDisplayResolution = physW > 0 && physH > 0;
+        recomputeZoomBounds();
+        setUserZoom(userZoom);
+    }
+
+    private void recomputeZoomBounds() @safe @nogc nothrow
+    {
+        if (hasDisplayResolution)
+            zoomBounds = computeZoomBoundsForDisplay(displayWidthPx, displayHeightPx, contentScale.average);
+        else
+            zoomBounds = ZoomBounds.init;
+    }
+
     void setUserZoom(float z) @safe @nogc nothrow
     {
-        if (z < minZoom)
-            z = minZoom;
-        if (z > maxZoom)
-            z = maxZoom;
+        const lo = minZoom;
+        const hi = maxZoom;
+        if (z < lo)
+            z = lo;
+        if (z > hi)
+            z = hi;
         userZoom = z;
     }
 
@@ -95,6 +129,7 @@ struct App
         contentScale = scale;
         if (!keepSource)
             scaleSource = null;
+        recomputeZoomBounds();
     }
 
     /// Logical viewport size.
@@ -132,6 +167,7 @@ struct App
         if (scale.y <= 0)
             scale.y = 1;
         contentScale = scale;
+        recomputeZoomBounds();
         const eff = effectiveScale;
         width = eff.physicalToLogicalX(framebufferW);
         height = eff.physicalToLogicalY(framebufferH);
@@ -243,4 +279,18 @@ unittest
     assert(app.width > 799 && app.width < 801);
     assert(app.height > 599 && app.height < 601);
     assert(app.physicalWidth > 1199 && app.physicalWidth < 1201);
+
+    // Resolution-aware zoom bounds extend for 4K / 8K and clamp userZoom.
+    app.setContentScale(ScaleFactor.uniform(1.0f));
+    app.setDisplayResolution(1920, 1080);
+    assert(app.minZoom == 0.6f && app.maxZoom == 2.5f);
+    app.setUserZoom(4.0f);
+    assert(app.userZoom == 2.5f);
+    app.setDisplayResolution(3840, 2160);
+    assert(app.maxZoom > 4.0f);
+    app.setUserZoom(4.0f);
+    assert(app.userZoom == 4.0f);
+    app.setDisplayResolution(1280, 720);
+    assert(app.maxZoom < 2.5f);
+    assert(app.userZoom == app.maxZoom);
 }

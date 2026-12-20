@@ -215,3 +215,92 @@ unittest
     auto glfwSrc = new GlfwContentScaleSource(cast(void*) 1, cast(GlfwContentScaleFn) &fakeGlfwScale);
     assert(glfwSrc.contentScale().y == 1.5f);
 }
+
+/// Resolution-aware user UI zoom limits (`Ctrl++` / `Ctrl+-` / Settings).
+struct ZoomBounds
+{
+    float minZoom = 0.6f;
+    float maxZoom = 2.5f;
+    float step = 0.1f;
+}
+
+/**
+ * Compute user UI zoom bounds from the active monitor's physical pixel dimensions
+ * and OS DPI scale factor (`dpi / 96`).
+ *
+ * Baseline (`1920x1080` at `1.0x`) returns `0.6x .. 2.5x`.
+ * Smaller displays (`<1080p`) contract the range; higher-density/larger displays
+ * (`1440p`, `4K`, `5K`, `8K`) expand the range so high-resolution monitors are not
+ * stuck with HD zoom limits.
+ */
+ZoomBounds computeZoomBoundsForDisplay(uint monitorPhysW, uint monitorPhysH, float osScale = 1.0f) @safe @nogc pure nothrow
+{
+    import std.math : round, sqrt;
+
+    if (monitorPhysW == 0 || monitorPhysH == 0)
+        return ZoomBounds.init;
+
+    const float effScale = osScale > 0.1f ? osScale : 1.0f;
+    const float areaRatio = sqrt((cast(float) monitorPhysW * cast(float) monitorPhysH) / (1920.0f * 1080.0f));
+
+    static float round05(float v) @safe @nogc pure nothrow
+    {
+        return round(v * 20.0f) / 20.0f;
+    }
+
+    float minZ;
+    float maxZ;
+    if (areaRatio < 1.0f)
+    {
+        minZ = 0.6f + (1.0f - areaRatio) * 0.45f;
+        maxZ = 2.5f * areaRatio;
+    }
+    else
+    {
+        const float dpiDamp = 1.0f + (effScale - 1.0f) * 0.25f;
+        minZ = 0.6f / sqrt(areaRatio);
+        maxZ = 2.5f * (areaRatio / dpiDamp);
+        if (areaRatio > 1.05f && maxZ < 2.5f * sqrt(areaRatio))
+            maxZ = 2.5f * sqrt(areaRatio);
+    }
+
+    if (minZ < 0.3f)
+        minZ = 0.3f;
+    if (minZ > 0.85f)
+        minZ = 0.85f;
+    if (maxZ < 1.5f)
+        maxZ = 1.5f;
+    if (maxZ > 8.0f)
+        maxZ = 8.0f;
+
+    return ZoomBounds(round05(minZ), round05(maxZ), 0.1f);
+}
+
+unittest
+{
+    // Unknown resolution falls back to 1080p baseline.
+    const z0 = computeZoomBoundsForDisplay(0, 0);
+    assert(z0.minZoom == 0.6f && z0.maxZoom == 2.5f);
+
+    // 720p contracts both bounds relative to 1080p.
+    const z720 = computeZoomBoundsForDisplay(1280, 720, 1.0f);
+    assert(z720.minZoom > 0.6f);
+    assert(z720.maxZoom < 2.5f);
+
+    // 1080p is exact baseline.
+    const z1080 = computeZoomBoundsForDisplay(1920, 1080, 1.0f);
+    assert(z1080.minZoom == 0.6f && z1080.maxZoom == 2.5f);
+
+    // 1440p, 4K, 5K, 8K expand monotonically.
+    const z1440 = computeZoomBoundsForDisplay(2560, 1440, 1.0f);
+    const z4k = computeZoomBoundsForDisplay(3840, 2160, 1.0f);
+    const z4kDpi = computeZoomBoundsForDisplay(3840, 2160, 1.5f);
+    const z5k = computeZoomBoundsForDisplay(5120, 2880, 2.0f);
+    const z8k = computeZoomBoundsForDisplay(7680, 4320, 1.0f);
+
+    assert(z1440.maxZoom > z1080.maxZoom && z1440.minZoom < z1080.minZoom);
+    assert(z4k.maxZoom > z1440.maxZoom && z4k.minZoom < z1440.minZoom);
+    assert(z4kDpi.maxZoom > z1080.maxZoom);
+    assert(z5k.maxZoom > z4kDpi.maxZoom);
+    assert(z8k.maxZoom >= z5k.maxZoom && z8k.minZoom <= z5k.minZoom);
+}
