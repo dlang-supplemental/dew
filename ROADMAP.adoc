@@ -61,13 +61,15 @@ Slogan: *Dew it!*
 
 === Memory / `@nogc`
 
-* Arenas and `@nogc` UI thread are designed
-* [*x*] Optional `UiBuilder.arena` + `beginFrame` interns text into the arena
-* Main path still uses GC arrays for the node store / display list itself
+* [*x*] `@nogc` `Arena` allocator + arena-backed `NodeStore` (`attachArena` / `allocArena`)
+* [*x*] `ArenaUi` (`@safe @nogc nothrow` typed DSL builder) + `App.useArena` + `UiBuilder.beginFrame`
+* Default GC `NodeStore` remains available for callers without an attached arena
 
 === Markup adapters
 
-* Adapters are CTFE subsets / heuristics
+* [*x*] Bidirectional CTFE markup (`@{ ... }` Pure D splices + named `Slot` placeholders + `uiMarkupStyled!`)
+* [*x*] Shared `AdapterNode` IR, CTFE XML/JSX parser, CSS/USS/RCSS engine, and runtime `buildFromAdapter`
+* [*x*] 13 translation adapters: Slint, QML, Makepad, Enaml, Dioxus RSX, JSX, RmlUi+RCSS, Unity UXML/USS, Godot `.tscn`, NoesisGUI XAML, KDL, RON, JSON
 * No Rust `i-slint-compiler` CLI integration
 
 == App-kit (dui)

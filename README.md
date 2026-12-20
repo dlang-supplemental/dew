@@ -39,9 +39,9 @@ The GitHub repo was renamed to [`dlang-supplemental/dew`](https://github.com/dla
 
 `dew` is the retained-mode UI *engine*:
 
-* Pure D typed DSL (Compose/SwiftUI-style) as the canonical AST
-* CTFE markup (Slint/QML-inspired) that lowers into the same DSL
-* Adapters for Slint, QML, KDL, RSX, UXML, JSX, Godot `.tscn`, RON, JSON
+* Pure D typed DSL (Compose/SwiftUI-style) backed by `@nogc` arenas (`ArenaUi`) as the canonical AST
+* Slint/QML-style CTFE markup (`uiMarkup!`, `uiMarkupStyled!`) with bidirectional Pure D nesting (`@{ ... }` splices and named `Slot` placeholders)
+* Translation adapters (`dew.adapters`, `importUi!`, `buildFromAdapter`) for Slint, QML, Makepad, Enaml, Dioxus RSX, JSX/TSX, RmlUi (RML+RCSS), Unity UXML/USS, Godot `.tscn`, NoesisGUI XAML, KDL, RON, and JSON
 * Flex layout over contiguous POD nodes / arenas
 * **2D GPU:** [`vello-d`](https://code.dlang.org/packages/vello-d) (registry)
 * **3D embeds:** [`bindbc-wgpu`](https://code.dlang.org/packages/bindbc-wgpu)

@@ -1,6 +1,7 @@
 /// Retained scene-graph node POD types.
 module dew.node;
 
+import dew.arena : Arena;
 import dew.units;
 import dew.input;
 
@@ -159,12 +160,50 @@ struct Node
 }
 
 /// Growable node array with sibling-list helpers.
+/// Optionally backed by a `@nogc` `Arena` for zero-GC frame rebuilds.
 struct NodeStore
 {
     Node[] nodes;
+    Arena* arena;
+    private size_t _arenaCap;
+
+    void attachArena(Arena* a) @safe @nogc nothrow
+    {
+        arena = a;
+        nodes = null;
+        _arenaCap = 0;
+    }
+
+    void clearArena() @safe @nogc nothrow
+    {
+        nodes = null;
+        _arenaCap = 0;
+    }
+
+    NodeId allocArena(Node n) @trusted @nogc nothrow
+    {
+        import core.stdc.string : memcpy;
+
+        assert(arena !is null, "NodeStore.allocArena requires an attached Arena");
+        if (nodes.length >= _arenaCap)
+        {
+            const size_t newCap = _arenaCap ? _arenaCap * 2 : 32;
+            auto buf = cast(Node*) arena.alloc(newCap * Node.sizeof, Node.alignof);
+            if (nodes.length > 0)
+                memcpy(buf, nodes.ptr, nodes.length * Node.sizeof);
+            _arenaCap = newCap;
+            nodes = buf[0 .. nodes.length];
+        }
+        const size_t idx = nodes.length;
+        nodes.ptr[idx] = n;
+        nodes = nodes.ptr[0 .. idx + 1];
+        return NodeId(cast(uint) idx);
+    }
 
     NodeId alloc(Node n) @safe nothrow
     {
+        if (arena !is null)
+            return allocArena(n);
         nodes ~= n;
         return NodeId(cast(uint)(nodes.length - 1));
     }
@@ -206,6 +245,11 @@ struct NodeStore
 
     void clear() @trusted nothrow
     {
+        if (arena !is null)
+        {
+            clearArena();
+            return;
+        }
         nodes.length = 0;
         nodes.assumeSafeAppend();
     }

@@ -25,104 +25,104 @@ struct Widget
         return (*store)[id];
     }
 
-    Widget spacing(float v) @safe @nogc
+    Widget spacing(float v) @safe @nogc nothrow
     {
         n.spacing = v;
         return this;
     }
 
-    Widget padding(float v) @safe @nogc
+    Widget padding(float v) @safe @nogc nothrow
     {
         n.padding = v;
         return this;
     }
 
-    Widget paddingXY(float px, float py) @safe @nogc
+    Widget paddingXY(float px, float py) @safe @nogc nothrow
     {
         n.paddingX = px;
         n.paddingY = py;
         return this;
     }
 
-    Widget paddingX(float px) @safe @nogc
+    Widget paddingX(float px) @safe @nogc nothrow
     {
         n.paddingX = px;
         return this;
     }
 
-    Widget paddingY(float py) @safe @nogc
+    Widget paddingY(float py) @safe @nogc nothrow
     {
         n.paddingY = py;
         return this;
     }
 
-    Widget width(Length l) @safe @nogc
+    Widget width(Length l) @safe @nogc nothrow
     {
         n.width = l;
         return this;
     }
 
-    Widget width(float px) @safe @nogc
+    Widget width(float px) @safe @nogc nothrow
     {
         n.width = Length.px(px);
         return this;
     }
 
-    Widget height(Length l) @safe @nogc
+    Widget height(Length l) @safe @nogc nothrow
     {
         n.height = l;
         return this;
     }
 
-    Widget height(float px) @safe @nogc
+    Widget height(float px) @safe @nogc nothrow
     {
         n.height = Length.px(px);
         return this;
     }
 
-    Widget minWidth(Length l) @safe @nogc
+    Widget minWidth(Length l) @safe @nogc nothrow
     {
         n.minWidth = l;
         return this;
     }
 
-    Widget minWidth(float px) @safe @nogc
+    Widget minWidth(float px) @safe @nogc nothrow
     {
         n.minWidth = Length.px(px);
         return this;
     }
 
-    Widget minHeight(Length l) @safe @nogc
+    Widget minHeight(Length l) @safe @nogc nothrow
     {
         n.minHeight = l;
         return this;
     }
 
-    Widget minHeight(float px) @safe @nogc
+    Widget minHeight(float px) @safe @nogc nothrow
     {
         n.minHeight = Length.px(px);
         return this;
     }
 
-    Widget flexGrow(float g) @safe @nogc
+    Widget flexGrow(float g) @safe @nogc nothrow
     {
         n.flexGrow = g;
         return this;
     }
 
-    Widget alignItems(AlignItems a) @safe @nogc
+    Widget alignItems(AlignItems a) @safe @nogc nothrow
     {
         n.alignItems = a;
         return this;
     }
 
-    Widget justifyContent(JustifyContent j) @safe @nogc
+    Widget justifyContent(JustifyContent j) @safe @nogc nothrow
     {
         n.justifyContent = j;
         return this;
     }
 
-    Widget flexWrap(FlexWrap w) @safe @nogc
+    Widget flexWrap(FlexWrap w) @safe @nogc nothrow
     {
         n.flexWrap = w;
         return this;
@@ -142,7 +142,7 @@ struct Widget
     }
 
     /// Apply a resolved responsive stylesheet block to this widget.
-    Widget applyStyle(const ref ResolvedStyle s) @safe @nogc nothrow
+    Widget applyStyle()(const auto ref ResolvedStyle s) @safe @nogc nothrow
     {
         if (s.hasWidth) n.width = s.width;
         if (s.hasHeight) n.height = s.height;
@@ -184,112 +184,112 @@ struct Widget
         return this;
     }
 
-    Widget fontSize(float s) @safe @nogc
+    Widget fontSize(float s) @safe @nogc nothrow
     {
         n.fontSize = s;
         return this;
     }
 
-    Widget bold(bool b = true) @safe @nogc
+    Widget bold(bool b = true) @safe @nogc nothrow
     {
         n.bold = b;
         return this;
     }
 
-    Widget fontFamily(const(char)[] family) @safe @nogc
+    Widget fontFamily(const(char)[] family) @safe @nogc nothrow
     {
         n.fontFamily = family;
         return this;
     }
 
-    Widget wrap(bool enable = true) @safe @nogc
+    Widget wrap(bool enable = true) @safe @nogc nothrow
     {
         n.wrap = enable;
         return this;
     }
 
-    Widget scale(float s) @safe @nogc
+    Widget scale(float s) @safe @nogc nothrow
     {
         n.transform.scaleX = s;
         n.transform.scaleY = s;
         return this;
     }
 
-    Widget scale(float sx, float sy) @safe @nogc
+    Widget scale(float sx, float sy) @safe @nogc nothrow
     {
         n.transform.scaleX = sx;
         n.transform.scaleY = sy;
         return this;
     }
 
-    Widget translate(float tx, float ty) @safe @nogc
+    Widget translate(float tx, float ty) @safe @nogc nothrow
     {
         n.transform.translateX = tx;
         n.transform.translateY = ty;
         return this;
     }
 
-    Widget transform(Transform2D t) @safe @nogc
+    Widget transform(Transform2D t) @safe @nogc nothrow
     {
         n.transform = t;
         return this;
     }
 
-    Widget hitTestRole(HitTestRole role) @safe @nogc
+    Widget hitTestRole(HitTestRole role) @safe @nogc nothrow
     {
         n.hitRole = role;
         return this;
     }
 
-    Widget windowDragRegion(bool enable = true) @safe @nogc
+    Widget windowDragRegion(bool enable = true) @safe @nogc nothrow
     {
         n.hitRole = enable ? HitTestRole.caption : HitTestRole.client;
         return this;
     }
 
-    Widget anchorId(const(char)[] id) @safe @nogc
+    Widget anchorId(const(char)[] id) @safe @nogc nothrow
     {
         n.anchorId = id;
         return this;
     }
 
-    Widget iconSize(float s) @safe @nogc
+    Widget iconSize(float s) @safe @nogc nothrow
     {
         n.iconSize = s;
         return this;
     }
 
-    Widget onClick(ClickHandler h) @safe @nogc
+    Widget onClick(ClickHandler h) @safe @nogc nothrow
     {
         n.onClick = h;
         return this;
     }
 
-    Widget onContextMenu(ContextMenuHandler h) @safe @nogc
+    Widget onContextMenu(ContextMenuHandler h) @safe @nogc nothrow
     {
         n.onContextMenu = h;
         return this;
     }
 
-    Widget onPointer(PointerHandler h) @safe @nogc
+    Widget onPointer(PointerHandler h) @safe @nogc nothrow
     {
         n.onPointer = h;
         return this;
     }
 
-    Widget onKey(KeyHandler h) @safe @nogc
+    Widget onKey(KeyHandler h) @safe @nogc nothrow
     {
         n.onKey = h;
         return this;
     }
 
-    Widget onTextInput(TextInputHandler h) @safe @nogc
+    Widget onTextInput(TextInputHandler h) @safe @nogc nothrow
     {
         n.onTextInput = h;
         return this;
     }
 
-    Widget onWheel(WheelHandler h) @safe @nogc
+    Widget onWheel(WheelHandler h) @safe @nogc nothrow
     {
         n.onWheel = h;
         return this;
@@ -302,13 +302,13 @@ struct Widget
         return this;
     }
 
-    Widget focusKey(const(char)[] key) @safe @nogc
+    Widget focusKey(const(char)[] key) @safe @nogc nothrow
     {
         n.focusKey = key;
         return this;
     }
 
-    Widget imageAlpha(float a) @safe @nogc
+    Widget imageAlpha(float a) @safe @nogc nothrow
     {
         n.imageAlpha = a;
         return this;
@@ -317,7 +317,7 @@ struct Widget
     /// Attach a raster RGBA8 background image composited behind a container (e.g. card backdrop).
     Widget backgroundImage(const(ubyte)[] rgba, uint srcW, uint srcH, float alpha = 0.20f,
         ImageFit fit = ImageFit.stretch, float alignX = 0.5f, float alignY = 0.5f,
-        float tileScale = 1.0f) @safe
+        float tileScale = 1.0f) @safe @nogc nothrow
     {
         n.meshPixels = rgba;
         n.meshSrcW = srcW;
@@ -338,14 +338,14 @@ struct Widget
     }
 
     /// Override foreground text color on `Text` / `TextField` nodes (e.g. sticky note contrast ink).
-    Widget color(ColorRgba c) @safe @nogc
+    Widget color(ColorRgba c) @safe @nogc nothrow
     {
         n.fgColor = c;
         n.fgColorSet = true;
         return this;
     }
 
-    Widget caret(int byteOff, int selStart = -1, int selEnd = -1) @safe @nogc
+    Widget caret(int byteOff, int selStart = -1, int selEnd = -1) @safe @nogc nothrow
     {
         n.caretByte = byteOff;
         n.selStartByte = selStart;
@@ -353,21 +353,21 @@ struct Widget
         return this;
     }
 
-    Widget textScroll(float sx, float sy) @safe @nogc
+    Widget textScroll(float sx, float sy) @safe @nogc nothrow
     {
         n.textScrollX = sx;
         n.textScrollY = sy;
         return this;
     }
 
-    Widget touchCaps(uint caps) @safe @nogc
+    Widget touchCaps(uint caps) @safe @nogc nothrow
     {
         n.touchCaps = caps;
         return this;
     }
 
     /// Enable tap + enlarged touch target (common for buttons).
-    Widget touchFriendly(bool enable = true) @safe @nogc
+    Widget touchFriendly(bool enable = true) @safe @nogc nothrow
     {
         if (enable)
             n.touchCaps |= TouchCapability.Tap | TouchCapability.TouchTarget;
@@ -377,7 +377,7 @@ struct Widget
     }
 
     /// Enable drag tracking (Move past slop marks the capture as dragging).
-    Widget draggable(bool enable = true) @safe @nogc
+    Widget draggable(bool enable = true) @safe @nogc nothrow
     {
         if (enable)
             n.touchCaps |= TouchCapability.Drag | TouchCapability.Tap;
@@ -386,69 +386,69 @@ struct Widget
         return this;
     }
 
-    Widget focusable(bool enable = true) @safe @nogc
+    Widget focusable(bool enable = true) @safe @nogc nothrow
     {
         n.focusable = enable;
         return this;
     }
 
-    Widget placeholder(const(char)[] p) @safe @nogc
+    Widget placeholder(const(char)[] p) @safe @nogc nothrow
     {
         n.placeholder = p;
         return this;
     }
 
-    Widget checked(bool v) @safe @nogc
+    Widget checked(bool v) @safe @nogc nothrow
     {
         n.checked = v;
         return this;
     }
 
-    Widget password(bool v = true) @safe @nogc
+    Widget password(bool v = true) @safe @nogc nothrow
     {
         n.password = v;
         return this;
     }
 
-    Widget scrollOffset(float sx, float sy) @safe @nogc
+    Widget scrollOffset(float sx, float sy) @safe @nogc nothrow
     {
         n.scrollX = sx;
         n.scrollY = sy;
         return this;
     }
 
-    Widget clipContent(bool enable = true) @safe @nogc
+    Widget clipContent(bool enable = true) @safe @nogc nothrow
     {
         n.clipContent = enable;
         return this;
     }
 
-    Widget multiline(bool enable = true) @safe @nogc
+    Widget multiline(bool enable = true) @safe @nogc nothrow
     {
         n.multiline = enable;
         return this;
     }
 
-    Widget background(ColorRgba c) @safe @nogc
+    Widget background(ColorRgba c) @safe @nogc nothrow
     {
         n.bgColor = c;
         n.fillBackground = true;
         return this;
     }
 
-    Widget showGrid(bool enable = true) @safe @nogc
+    Widget showGrid(bool enable = true) @safe @nogc nothrow
     {
         n.showGrid = enable;
         return this;
     }
 
-    Widget child(Widget c) @safe
+    Widget child(Widget c) @safe @nogc nothrow
     {
         store.appendChild(id, c.id);
         return this;
     }
 
-    Widget children(Widget[] kids) @safe
+    Widget children(scope Widget[] kids...) @safe @nogc nothrow
     {
         foreach (c; kids)
             store.appendChild(id, c.id);
@@ -460,18 +460,29 @@ struct Widget
 struct UiBuilder
 {
     NodeStore store;
-    /// Optional frame arena for text slices (`@nogc`-friendly rebuilds).
+    /// Optional frame arena for nodes + text slices (`@nogc`-friendly rebuilds).
     Arena* arena;
+
+    /// Attach a `@nogc` frame arena so both nodes and interned strings live in the arena.
+    void useArena(Arena* a) @safe @nogc nothrow
+    {
+        arena = a;
+        store.attachArena(a);
+    }
 
     /// Reset arena between rebuilds when set.
     void beginFrame() @safe nothrow
     {
         if (arena !is null)
+        {
             arena.reset();
+            store.attachArena(arena);
+            return;
+        }
         store.clear();
     }
 
-    private const(char)[] intern(const(char)[] s) return @trusted nothrow
+    private const(char)[] intern(const(char)[] s) return @trusted @nogc nothrow
     {
         if (arena is null || !s.length)
             return s;
@@ -498,7 +509,7 @@ struct UiBuilder
         return w;
     }
 
-    Widget vstack(Widget[] kids...) return @safe
+    Widget vstack(scope Widget[] kids...) return @safe nothrow
     {
         auto w = make(NodeKind.VStack);
         foreach (c; kids)
@@ -506,7 +517,7 @@ struct UiBuilder
         return w;
     }
 
-    Widget hstack(Widget[] kids...) return @safe
+    Widget hstack(scope Widget[] kids...) return @safe nothrow
     {
         auto w = make(NodeKind.HStack);
         foreach (c; kids)
@@ -515,14 +526,14 @@ struct UiBuilder
     }
 
     /// Automatic reflowing `div`-like row box that wraps children cleanly onto new lines.
-    Widget flowBox(Widget[] kids...) return @safe
+    Widget flowBox(scope Widget[] kids...) return @safe nothrow
     {
         auto w = hstack(kids);
         w.flexWrap(FlexWrap.Wrap).width(Length.percent(100)).alignItems(AlignItems.Start);
         return w;
     }
 
-    Widget container(Widget[] kids...) return @safe
+    Widget container(scope Widget[] kids...) return @safe nothrow
     {
         auto w = make(NodeKind.Container);
         foreach (c; kids)
@@ -530,7 +541,7 @@ struct UiBuilder
         return w;
     }
 
-    Widget scrollView(Widget[] kids...) return @safe
+    Widget scrollView(scope Widget[] kids...) return @safe nothrow
     {
         auto w = make(NodeKind.ScrollView);
         foreach (c; kids)
@@ -538,7 +549,7 @@ struct UiBuilder
         return w;
     }
 
-    Widget canvas(Widget[] kids...) return @safe
+    Widget canvas(scope Widget[] kids...) return @safe nothrow
     {
         auto w = make(NodeKind.Canvas);
         w.clipContent(true);
@@ -559,21 +570,21 @@ struct UiBuilder
         return w;
     }
 
-    Widget textField(const(char)[] value = null) return @safe
+    Widget textField(const(char)[] value = null) return @safe nothrow
     {
         auto w = make(NodeKind.TextField, value);
         w.focusable(true).clipContent(true).cursor(CursorShape.IBeam);
         return w;
     }
 
-    Widget checkBox(const(char)[] label, bool isChecked = false) return @safe
+    Widget checkBox(const(char)[] label, bool isChecked = false) return @safe nothrow
     {
         auto w = make(NodeKind.CheckBox, label);
         w.checked(isChecked).focusable(true).touchFriendly().cursor(CursorShape.Pointer);
         return w;
     }
 
-    Widget spacer(float grow = 1) return @safe
+    Widget spacer(float grow = 1) return @safe nothrow
     {
         auto w = make(NodeKind.Spacer);
         w.flexGrow(grow);
@@ -589,90 +600,248 @@ struct UiBuilder
     }
 }
 
+/**
+ * Fully `@nogc` arena-backed Pure D typed DSL builder.
+ *
+ * All nodes and interned strings are allocated linearly inside `arena`.
+ * Use with `with (arenaUi) { ... }` to seamlessly compose Pure D DSL and
+ * `mixin(uiMarkup!...)` / `mixin(importX!...)` inside `@safe @nogc nothrow` code.
+ */
+struct ArenaUi
+{
+    NodeStore store;
+    Arena* arena;
+
+    this(Arena* a) @safe @nogc nothrow
+    {
+        arena = a;
+        store.attachArena(a);
+    }
+
+    /// Reset the arena and detach stale node slice for a zero-GC frame rebuild.
+    void beginFrame() @safe @nogc nothrow
+    {
+        if (arena !is null)
+            arena.reset();
+        store.attachArena(arena);
+    }
+
+    private const(char)[] intern(const(char)[] s) return @trusted @nogc nothrow
+    {
+        if (arena is null || !s.length)
+            return s;
+        return arena.dupString(s);
+    }
+
+    Widget make(NodeKind kind, const(char)[] text = null) return @safe @nogc nothrow
+    {
+        Node n;
+        n.kind = kind;
+        n.text = intern(text);
+        if (kind == NodeKind.ScrollView)
+            n.clipContent = true;
+        auto id = store.allocArena(n);
+        return Widget(id, &store);
+    }
+
+    Widget vstack(scope Widget[] kids...) return @safe @nogc nothrow
+    {
+        auto w = make(NodeKind.VStack);
+        foreach (c; kids)
+            store.appendChild(w.id, c.id);
+        return w;
+    }
+
+    Widget hstack(scope Widget[] kids...) return @safe @nogc nothrow
+    {
+        auto w = make(NodeKind.HStack);
+        foreach (c; kids)
+            store.appendChild(w.id, c.id);
+        return w;
+    }
+
+    Widget flowBox(scope Widget[] kids...) return @safe @nogc nothrow
+    {
+        auto w = hstack(kids);
+        w.flexWrap(FlexWrap.Wrap).width(Length.percent(100)).alignItems(AlignItems.Start);
+        return w;
+    }
+
+    Widget container(scope Widget[] kids...) return @safe @nogc nothrow
+    {
+        auto w = make(NodeKind.Container);
+        foreach (c; kids)
+            store.appendChild(w.id, c.id);
+        return w;
+    }
+
+    Widget scrollView(scope Widget[] kids...) return @safe @nogc nothrow
+    {
+        auto w = make(NodeKind.ScrollView);
+        foreach (c; kids)
+            store.appendChild(w.id, c.id);
+        return w;
+    }
+
+    Widget canvas(scope Widget[] kids...) return @safe @nogc nothrow
+    {
+        auto w = make(NodeKind.Canvas);
+        w.clipContent(true);
+        foreach (c; kids)
+            store.appendChild(w.id, c.id);
+        return w;
+    }
+
+    Widget text(const(char)[] s) return @safe @nogc nothrow
+    {
+        return make(NodeKind.Text, s);
+    }
+
+    Widget button(const(char)[] label) return @safe @nogc nothrow
+    {
+        auto w = make(NodeKind.Button, label);
+        w.cursor(CursorShape.Pointer);
+        return w;
+    }
+
+    Widget textField(const(char)[] value = null) return @safe @nogc nothrow
+    {
+        auto w = make(NodeKind.TextField, value);
+        w.focusable(true).clipContent(true).cursor(CursorShape.IBeam);
+        return w;
+    }
+
+    Widget checkBox(const(char)[] label, bool isChecked = false) return @safe @nogc nothrow
+    {
+        auto w = make(NodeKind.CheckBox, label);
+        w.checked(isChecked).focusable(true).touchFriendly().cursor(CursorShape.Pointer);
+        return w;
+    }
+
+    Widget meshView(const(ubyte)[] rgba, uint srcW, uint srcH) return @safe @nogc nothrow
+    {
+        auto w = make(NodeKind.MeshView);
+        (*w.store)[w.id].meshPixels = rgba;
+        (*w.store)[w.id].meshSrcW = srcW;
+        (*w.store)[w.id].meshSrcH = srcH;
+        return w;
+    }
+
+    Widget spacer(float grow = 1) return @safe @nogc nothrow
+    {
+        auto w = make(NodeKind.Spacer);
+        w.flexGrow(grow);
+        return w;
+    }
+
+    Widget icon(const(IconGlyph)* glyph, float size = 16) return @safe @nogc nothrow
+    {
+        auto w = make(NodeKind.Icon, glyph !is null ? glyph.name : null);
+        (*w.store)[w.id].icon = glyph;
+        (*w.store)[w.id].iconSize = size;
+        return w;
+    }
+
+    // PascalCase aliases shadow module-level DSL functions inside `with (arenaUi)`.
+    alias VStack = vstack;
+    alias HStack = hstack;
+    alias FlowBox = flowBox;
+    alias Container = container;
+    alias ScrollView = scrollView;
+    alias Canvas = canvas;
+    alias Text = text;
+    alias Button = button;
+    alias TextField = textField;
+    alias CheckBox = checkBox;
+    alias MeshView = meshView;
+    alias Spacer = spacer;
+    alias Icon = icon;
+}
+
 // --- Free-function style used by CTFE lowering / hand-written UI ---
 
 private UiBuilder* tlsBuilder;
 
 /// Begin a build session (sets TLS builder used by free functions).
-void beginUi(ref UiBuilder b) @trusted
+void beginUi(ref UiBuilder b) @trusted @nogc nothrow
 {
     tlsBuilder = &b;
 }
 
 /// End build session.
-void endUi() @trusted
+void endUi() @trusted @nogc nothrow
 {
     tlsBuilder = null;
 }
 
-private ref UiBuilder ui() @trusted
+private ref UiBuilder ui() @trusted @nogc nothrow
 {
     assert(tlsBuilder !is null, "call beginUi before DSL free functions");
     return *tlsBuilder;
 }
 
-Widget VStack(Widget[] kids...) @safe
+Widget VStack(scope Widget[] kids...) @safe nothrow
 {
     return ui.vstack(kids);
 }
 
-Widget HStack(Widget[] kids...) @safe
+Widget HStack(scope Widget[] kids...) @safe nothrow
 {
     return ui.hstack(kids);
 }
 
 /// Automatic reflowing `div`-like row box (`FlexWrap.Wrap`, full width, top-aligned rows).
-Widget FlowBox(Widget[] kids...) @safe
+Widget FlowBox(scope Widget[] kids...) @safe nothrow
 {
     return ui.flowBox(kids);
 }
 
-Widget Container(Widget[] kids...) @safe
+Widget Container(scope Widget[] kids...) @safe nothrow
 {
     return ui.container(kids);
 }
 
-Widget ScrollView(Widget[] kids...) @safe
+Widget ScrollView(scope Widget[] kids...) @safe nothrow
 {
     return ui.scrollView(kids);
 }
 
-Widget Canvas(Widget[] kids...) @safe
+Widget Canvas(scope Widget[] kids...) @safe nothrow
 {
     return ui.canvas(kids);
 }
 
-Widget Text(const(char)[] s) @safe
+Widget Text(const(char)[] s) @safe nothrow
 {
     return ui.text(s);
 }
 
-Widget Button(const(char)[] label) @safe
+Widget Button(const(char)[] label) @safe nothrow
 {
     return ui.button(label);
 }
 
-Widget TextField(const(char)[] value = null) @safe
+Widget TextField(const(char)[] value = null) @safe nothrow
 {
     return ui.textField(value);
 }
 
-Widget CheckBox(const(char)[] label, bool isChecked = false) @safe
+Widget CheckBox(const(char)[] label, bool isChecked = false) @safe nothrow
 {
     return ui.checkBox(label, isChecked);
 }
 
-Widget MeshView(const(ubyte)[] rgba, uint srcW, uint srcH) @safe
+Widget MeshView(const(ubyte)[] rgba, uint srcW, uint srcH) @safe nothrow
 {
     return ui.meshView(rgba, srcW, srcH);
 }
 
-Widget Spacer(float grow = 1) @safe
+Widget Spacer(float grow = 1) @safe nothrow
 {
     return ui.spacer(grow);
 }
 
-Widget Icon(const(IconGlyph)* glyph, float size = 16) @safe
+Widget Icon(const(IconGlyph)* glyph, float size = 16) @safe nothrow
 {
     return ui.icon(glyph, size);
 }
@@ -683,7 +852,45 @@ struct Spacing
     float value;
 }
 
-Widget applySpacing(Widget w, Spacing s) @safe @nogc
+Widget applySpacing(Widget w, Spacing s) @safe @nogc nothrow
 {
     return w.spacing(s.value);
+}
+
+unittest
+{
+    @trusted @nogc nothrow void buildFrame()
+    {
+        Arena arena;
+        auto aui = ArenaUi(&arena);
+        foreach (iter; 0 .. 3)
+        {
+            aui.beginFrame();
+            with (aui)
+            {
+                auto root = VStack(
+                    Text("Header").fontSize(18).bold(),
+                    HStack(
+                        TextField("val").placeholder("Search"),
+                        CheckBox("Active", true),
+                        Button("OK").touchFriendly()
+                    ).spacing(8),
+                    FlowBox(
+                        Container().width(100).height(40),
+                        Spacer()
+                    )
+                ).spacing(12).padding(16);
+                assert(root.id.valid);
+                assert(aui.store.length == 9);
+                assert(aui.store[root.id].kind == NodeKind.VStack);
+                assert(aui.store[root.id].spacing == 12);
+                auto first = aui.store[root.id].firstChild;
+                assert(aui.store[first].kind == NodeKind.Text);
+                assert(aui.store[first].text == "Header");
+            }
+            assert(arena.bytesUsed() > 0);
+        }
+    }
+
+    buildFrame();
 }

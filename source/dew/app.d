@@ -2,6 +2,7 @@
 module dew.app;
 
 import dew.dsl;
+import dew.arena;
 import dew.node;
 import dew.layout;
 import dew.display_list;
@@ -41,9 +42,15 @@ struct App
     /// Captures contacts across frames (multi-touch + drag).
     PointerRouter pointers;
 
-    void setRoot(Widget w) @safe @nogc
+    void setRoot(Widget w) @safe @nogc nothrow
     {
         root = w.id;
+    }
+
+    /// Attach a `@nogc` frame arena to this app's `UiBuilder` (`NodeStore` + interned text).
+    void useArena(Arena* a) @safe @nogc nothrow
+    {
+        ui.useArena(a);
     }
 
     /// Combined scale (`contentScale * userZoom`) applied to the display list and logical viewport.

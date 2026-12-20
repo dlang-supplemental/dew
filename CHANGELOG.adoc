@@ -2,6 +2,17 @@
 
 See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlang-supplemental Docs Hub Changelog].
 
+== 2026-12-20
+
+=== Hybrid layout engine, @nogc ArenaUi, and 13 format adapters (0.1.20)
+
+* Hardened `dew.arena.Arena` as `@trusted @nogc nothrow` with `allocArray`, `dupSlice`, `bytesUsed`, and `bytesCapacity`, and added optional arena-backed `NodeStore` allocation (`attachArena`, `allocArena`, `clearArena`).
+* Tightened `Widget` fluent builders and `UiBuilder` variadic methods to `scope Widget[] kids...` `@safe @nogc nothrow`, and added `ArenaUi` (use via `with (arenaUi) { ... }`) plus `App.useArena` for zero-GC frame rebuilds.
+* Upgraded `dew.markup.ctfe` (`uiMarkup!`, `uiMarkup!(src, slots)`, `uiMarkupStyled!`) with bidirectional Pure D nesting (`@{ ... }` inline D expressions as children or property values + named `Slot` placeholders with fallbacks), hyphenated properties, block comments, hex/named colors, length units (`px`/`lpx`/`%`/`auto`), and full Dew widget/property coverage.
+* Added shared `dew.adapters.common` IR (`AdapterNode`, `AdapterProp`, `emitMarkup`, `buildAdapterTree`, CTFE XML/HTML/JSX parser, and CSS/USS/RCSS specificity engine) and unified `AdapterFormat` registry (`parseAdapterTree`, `translateToMarkup`, `importUi!`, `buildFromAdapter`).
+* Added 4 new CTFE format adapters: `dew.adapters.makepad` (`live_design!`), `dew.adapters.enaml` (indentation-sensitive Enaml), `dew.adapters.rmlui` (RML + RCSS), and `dew.adapters.noesis` (NoesisGUI / WPF XAML with `#AARRGGBB` conversion).
+* Upgraded existing 9 CTFE adapters (`slint`, `qml`, `rsx`, `jsx`, `uxml` + USS, `godot` `.tscn` hierarchy + signal connections, `kdl`, `ron`, and pure CTFE `json` + runtime `buildFromJson`) to real recursive-descent / XML / CSS-backed parsers.
+
 == 2026-12-19
 
 === Subtree layout caching, interval text-wrap cache, fast raster tiling, lazy OS fonts (0.1.19)
