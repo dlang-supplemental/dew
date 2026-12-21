@@ -2,6 +2,13 @@
 
 See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlang-supplemental Docs Hub Changelog].
 
+== 2026-12-21
+
+=== Fix vertical alignment of auto-height containers in fixed-height HStacks (0.1.23)
+
+* Fixed `dew.layout.layoutChildren` so auto-height container children (`HStack`, `VStack`, `Container` such as `Badge` pills) inside fixed-height `HStack` bars (`AlignItems.Center` / `AlignItems.End`) measure their intrinsic height instead of stretching to `crossAvail`, and re-align vertically after child layout when their actual height differs from the initial estimate.
+* Added a unit test verifying a `44px` `HStack` centers `Icon`, `Text`, nested `Badge`, and `30x30` icon button children around `y = 22.0f`.
+
 == 2026-12-20
 
 === Resolution-aware UI zoom bounds & Win32 GDI+ smooth text fallback (0.1.22)

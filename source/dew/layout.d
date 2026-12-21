@@ -556,6 +556,9 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
                 cross = axis == Axis.Horizontal
                     ? ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padY * 2
                     : measureMainAuto(store, kids[i], Axis.Horizontal);
+            else if (axis == Axis.Horizontal && p.alignItems != AlignItems.Stretch
+                && (ch.kind == NodeKind.HStack || ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container))
+                cross = measureIntrinsicHeight(store, kids[i], main);
             else
                 cross = crossAvail;
         }
@@ -600,6 +603,16 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
             : (ch.height.kind != Length.Kind.Auto || ch.flexGrow > 0 || stretchSingleChild
                 || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container && ch.kind != NodeKind.HStack));
         layoutNode(store, kids[i], cx, cy, cw, chh, true, forceChildH);
+
+        // Re-align child vertically inside fixed-height HStack when its actual laid-out height differs from the estimate.
+        if (axis == Axis.Horizontal && (p.height.kind != Length.Kind.Auto || forceH)
+            && (p.alignItems == AlignItems.Center || p.alignItems == AlignItems.End))
+        {
+            const desiredY = alignCross(innerY, innerH, store[kids[i]].h, p.alignItems) + scrollOffY;
+            const dy = desiredY - store[kids[i]].y;
+            if (dy > 0.25f || dy < -0.25f)
+                shiftSubtree(store, kids[i], 0, dy);
+        }
 
         // If a child VStack/Container expanded vertically during layout (e.g. wrapped text), use actual laid-out main size!
         const actualMain = axis == Axis.Horizontal ? store[kids[i]].w : store[kids[i]].h;
@@ -1076,4 +1089,40 @@ unittest
     assert(ui.store[pinnedBtn.id].y + ui.store[pinnedBtn.id].h <= ui.store[footer.id].y + 0.5f);
     assert(ui.store[navScroll.id].h > 0.0f);
     assert(ui.store[navList.id].h > ui.store[navScroll.id].h);
+}
+
+unittest
+{
+    import dew.dsl;
+    import dew.icon : IconGlyph;
+    import std.math : fabs;
+
+    static immutable IconGlyph dummyIcon = IconGlyph("dummy", 24f, []);
+    UiBuilder ui;
+    beginUi(ui);
+    scope (exit)
+        endUi();
+
+    auto ic = Icon(&dummyIcon, 20).width(20).height(20);
+    auto title = Text("Pathman").fontSize(14).bold(true);
+    auto badgeLbl = Text("v0.5.1").fontSize(11);
+    auto badge = HStack(badgeLbl).paddingXY(10, 4).alignItems(AlignItems.Center);
+    auto btn = HStack(Icon(&dummyIcon, 16).width(16).height(16))
+        .width(30).height(30).padding(7).alignItems(AlignItems.Center).justifyContent(JustifyContent.Center);
+
+    auto bar = HStack(ic, title, badge, Spacer(), btn)
+        .spacing(6)
+        .paddingXY(10, 6)
+        .width(Length.percent(100))
+        .height(44)
+        .alignItems(AlignItems.Center);
+
+    layoutTree(ui.store, bar.id, 800, 600);
+
+    foreach (kid; [ic.id, title.id, badge.id, btn.id])
+    {
+        const n = ui.store[kid];
+        const cy = n.y + n.h * 0.5f;
+        assert(fabs(cy - 22.0f) <= 0.5f, "Expected HStack child vertically centered at y=22.0");
+    }
 }
