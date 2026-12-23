@@ -4,7 +4,7 @@ module dew.inspect;
 import dew.node;
 import dew.display_list;
 import dew.layout : measureText, wrapTextLines;
-import dew.units : Length;
+import dew.units : Length, Overflow;
 import std.algorithm : max, min;
 import std.conv : to;
 import std.format : format;
@@ -115,13 +115,14 @@ private void auditNode(ref NodeStore store, NodeId id, bool clippedAncestor,
             "Icon has zero dimension");
     }
 
-    const childClipped = clippedAncestor || n.clipContent || n.kind == NodeKind.ScrollView;
-    const isScrollOrClip = n.clipContent || n.kind == NodeKind.ScrollView;
+    const isScroll = n.kind == NodeKind.ScrollView;
+    const isVisibleOptOut = n.overflow == Overflow.visible;
+    const childClipped = clippedAncestor || (!isVisibleOptOut && n.clipContent) || isScroll;
 
     for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
     {
         ref Node cn = store[c];
-        if (opts.checkParentOverflow && !isScrollOrClip && !clippedAncestor && n.w > 0 && n.h > 0 && cn.w > 0 && cn.h > 0)
+        if (opts.checkParentOverflow && !isVisibleOptOut && n.w > 0 && cn.w > 0)
         {
             if (cn.x + cn.w > n.x + n.w + opts.tolerancePx)
             {
@@ -130,6 +131,9 @@ private void auditNode(ref NodeStore store, NodeId id, bool clippedAncestor,
                     (cn.x + cn.w) - (n.x + n.w),
                     format("Child right %.1f exceeds parent right %.1f", cn.x + cn.w, n.x + n.w));
             }
+        }
+        if (opts.checkParentOverflow && !isVisibleOptOut && !isScroll && n.h > 0 && cn.h > 0)
+        {
             if (cn.y + cn.h > n.y + n.h + opts.tolerancePx)
             {
                 issues ~= LayoutIssue(LayoutIssueKind.childOverflowParent, c, cn.kind,
@@ -367,4 +371,45 @@ unittest
     paintTree(b.store, goodRoot.id, dl);
     auto cleanIssues = auditLayout(b.store, goodRoot.id, dl);
     assert(cleanIssues.length == 0);
+
+    // Default containers emit ClipPush/ClipPop around children; Overflow.visible opts out.
+    b.beginFrame();
+    dl.clear();
+    auto clippedBox = VStack(Button("Inside").width(80).height(28)).width(200).height(100);
+    layoutTree(b.store, clippedBox.id, 200, 100);
+    paintTree(b.store, clippedBox.id, dl);
+    size_t clipPushes = 0;
+    size_t clipPops = 0;
+    foreach (ref cmd; dl.cmds)
+    {
+        if (cmd.op == DrawOp.ClipPush) clipPushes++;
+        if (cmd.op == DrawOp.ClipPop) clipPops++;
+    }
+    assert(clipPushes >= 1 && clipPushes == clipPops);
+
+    b.beginFrame();
+    dl.clear();
+    auto visBox = VStack(Button("Inside").width(80).height(28).overflow(Overflow.visible))
+        .width(200).height(100).overflow(Overflow.visible);
+    layoutTree(b.store, visBox.id, 200, 100);
+    paintTree(b.store, visBox.id, dl);
+    foreach (ref cmd; dl.cmds)
+        assert(cmd.op != DrawOp.ClipPush);
+
+    // auditLayout catches horizontal childOverflowParent inside a clipped Card inside a ScrollView
+    b.beginFrame();
+    dl.clear();
+    auto scrollCard = ScrollView(
+        VStack(
+            Button("Wide").width(260).height(28)
+        ).width(160).height(60)
+    ).width(200).height(120);
+    layoutTree(b.store, scrollCard.id, 200, 120);
+    paintTree(b.store, scrollCard.id, dl);
+    auto scIssues = auditLayout(b.store, scrollCard.id, dl);
+    bool foundOverflow = false;
+    foreach (ref iss; scIssues)
+        if (iss.kind == LayoutIssueKind.childOverflowParent)
+            foundOverflow = true;
+    assert(foundOverflow);
 }

@@ -436,6 +436,7 @@ struct Widget
     Widget clipContent(bool enable = true) @safe @nogc nothrow
     {
         n.clipContent = enable;
+        n.overflow = enable ? Overflow.clip : Overflow.visible;
         return this;
     }
 

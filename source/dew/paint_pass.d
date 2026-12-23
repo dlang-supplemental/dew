@@ -1,6 +1,7 @@
 /// Lower laid-out nodes into a display list.
 module dew.paint_pass;
 
+import dew.units : Overflow;
 import dew.node;
 import dew.background : paintBackground;
 import dew.display_list;
@@ -41,6 +42,12 @@ void paintTree(ref NodeStore store, NodeId root, ref DisplayList list) @safe
     paintNode(store, root, list, PaintClipRect.init);
 }
 
+private bool isContainerKind(NodeKind k) @safe @nogc pure nothrow
+{
+    return k == NodeKind.VStack || k == NodeKind.HStack || k == NodeKind.Container
+        || k == NodeKind.ScrollView || k == NodeKind.Canvas || k == NodeKind.Custom;
+}
+
 private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, PaintClipRect clipRect) @safe
 {
     ref Node n = store[id];
@@ -49,10 +56,12 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
         return;
     if (hasTransform)
         list.pushTransform(n.transform, n.x, n.y, n.w, n.h);
-    const clip = n.clipContent || n.kind == NodeKind.ScrollView;
-    if (clip)
-        list.clipPush(n.x, n.y, n.w, n.h);
-    const childClip = clip ? (hasTransform ? PaintClipRect.init : clipRect.intersect(n.x, n.y, n.w, n.h)) : (hasTransform ? PaintClipRect.init : clipRect);
+    const bool wantsClip = (n.overflow != Overflow.visible && n.clipContent) || n.kind == NodeKind.ScrollView;
+    const bool clipChildren = wantsClip && isContainerKind(n.kind);
+    const bool clipLeafText = n.overflow != Overflow.visible && n.clipContent && n.w > 0 && n.h > 0;
+    const childClip = clipChildren
+        ? (hasTransform ? PaintClipRect.init : clipRect.intersect(n.x, n.y, n.w, n.h))
+        : (hasTransform ? PaintClipRect.init : clipRect);
 
     final switch (n.kind)
     {
@@ -95,6 +104,8 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
             list.fillRect(n.x, n.y, n.w, n.h, ColorRgba.rgb(20, 26, 40));
         break;
     case NodeKind.Text:
+        if (clipLeafText)
+            list.clipPush(n.x, n.y, n.w, n.h + 2f);
         if (n.wrap && n.w > 0)
         {
             auto lines = wrapTextLines(n.text, n.w - n.padX * 2, n.fontSize, n.bold, n.fontFamily);
@@ -112,17 +123,25 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
             list.textRun(n.x + n.padX, n.y + n.padY + n.fontSize,
                 n.fontSize, n.bold, n.text, ColorRgba.rgb(30, 30, 30), n.fontFamily);
         }
+        if (clipLeafText)
+            list.clipPop();
         break;
     case NodeKind.Button:
         list.fillRoundedRect(n.x, n.y, n.w, n.h, 6, ColorRgba.rgb(45, 110, 200));
         list.strokeRect(n.x, n.y, n.w, n.h, ColorRgba.rgb(30, 80, 160));
+        if (clipLeafText)
+            list.clipPush(n.x, n.y, n.w, n.h);
         list.textRun(n.x + n.padX + 8, n.y + n.h * 0.5f + n.fontSize * 0.35f,
             n.fontSize, true, n.text, ColorRgba.rgb(255, 255, 255), n.fontFamily);
+        if (clipLeafText)
+            list.clipPop();
         break;
     case NodeKind.TextField:
         list.fillRect(n.x, n.y, n.w, n.h,
             n.fillBackground ? n.bgColor : ColorRgba.rgb(250, 250, 252));
         list.strokeRect(n.x, n.y, n.w, n.h, ColorRgba.rgb(120, 120, 130));
+        if (clipLeafText)
+            list.clipPush(n.x, n.y, n.w, n.h);
         auto shown = n.text.length ? n.text : n.placeholder;
         auto col = n.text.length ? ColorRgba.rgb(20, 20, 24) : ColorRgba.rgb(140, 140, 150);
         if (n.password && n.text.length)
@@ -157,6 +176,8 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
             list.textRun(n.x + n.padX + 6, n.y + n.h * 0.5f + n.fontSize * 0.35f,
                 n.fontSize, n.bold, shown, col, n.fontFamily);
         }
+        if (clipLeafText)
+            list.clipPop();
         break;
     case NodeKind.CheckBox:
         const box = n.fontSize;
@@ -171,15 +192,20 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
             list.pathLineTo(bx + box * 0.82f, by + box * 0.28f);
             list.pathStroke(2, ColorRgba.rgb(45, 110, 200));
         }
+        if (clipLeafText)
+            list.clipPush(n.x, n.y, n.w, n.h + 2f);
         list.textRun(n.x + n.padX + box + 8, n.y + n.h * 0.5f + n.fontSize * 0.35f,
             n.fontSize, false, n.text, ColorRgba.rgb(30, 30, 30), n.fontFamily);
+        if (clipLeafText)
+            list.clipPop();
         break;
     }
 
+    if (clipChildren)
+        list.clipPush(n.x, n.y, n.w, n.h);
     for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
         paintNode(store, c, list, childClip);
-
-    if (clip)
+    if (clipChildren)
         list.clipPop();
     if (hasTransform)
         list.popTransform();

@@ -43,7 +43,7 @@ struct ResolvedStyle
     bool hasFlexWrap;
     FlexWrap flexWrap = FlexWrap.NoWrap;
     bool hasOverflow;
-    Overflow overflow = Overflow.visible;
+    Overflow overflow = Overflow.clip;
     bool hasFontSize;
     float fontSize = 14;
     bool hasBold;
@@ -624,7 +624,7 @@ private bool applyProp(ref ResolvedStyle s, string key, string val) @safe pure
         return true;
     case "overflow":
         s.hasOverflow = true;
-        s.overflow = (val == "clip" || val == "hidden") ? Overflow.clip : Overflow.visible;
+        s.overflow = (val == "visible") ? Overflow.visible : Overflow.clip;
         return true;
     case "align-items":
         s.hasAlignItems = true;

@@ -3,7 +3,7 @@ module dew.event;
 
 import dew.node;
 import dew.input;
-import dew.units : HitTestRole;
+import dew.units : HitTestRole, Overflow;
 import std.math : sqrt;
 
 public import dew.input;
@@ -544,7 +544,7 @@ NodeId hitInteractive(ref NodeStore store, NodeId id, float x, float y, PointerE
     ref Node n = store[id];
     float lx = x, ly = y;
     n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
-    const bool clippedOut = (n.clipContent || n.kind == NodeKind.ScrollView)
+    const bool clippedOut = ((n.overflow != Overflow.visible && n.clipContent) || n.kind == NodeKind.ScrollView)
         && (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h);
     if (!clippedOut)
     {

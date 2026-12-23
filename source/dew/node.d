@@ -80,7 +80,7 @@ struct Node
     AlignItems alignItems = AlignItems.Start;
     JustifyContent justifyContent = JustifyContent.Start;
     FlexWrap flexWrap = FlexWrap.NoWrap;
-    Overflow overflow = Overflow.visible;
+    Overflow overflow = Overflow.clip;
     Transform2D transform;
     HitTestRole hitRole = HitTestRole.client;
     /// Optional anchor identifier for deep-linking & UI inspection.
@@ -131,8 +131,8 @@ struct Node
     /// Visual overscroll displacement (px) for rubber-band / stretch bounceback (0 at rest).
     float overscrollY = 0;
     OverscrollPolicy overscrollPolicy = OverscrollPolicy.inheritDefault;
-    /// Clip children to the node's box when painting (ScrollView defaults on).
-    bool clipContent;
+    /// Clip children to the node's box when painting (defaults on; set `Overflow.visible` to opt out).
+    bool clipContent = true;
 
     /// Optional layered background stack with per-layer & group-level brightness/exposure/opacity.
     bool hasBackground;
