@@ -372,10 +372,19 @@ unittest
     auto cleanIssues = auditLayout(b.store, goodRoot.id, dl);
     assert(cleanIssues.length == 0);
 
-    // Default containers emit ClipPush/ClipPop around children; Overflow.visible opts out.
+    // Default containers use Overflow.auto_ (no ClipPush so focus rings/borders aren't severed);
+    // explicit Overflow.clip / Overflow.hidden opts in to clipping.
     b.beginFrame();
     dl.clear();
-    auto clippedBox = VStack(Button("Inside").width(80).height(28)).width(200).height(100);
+    auto autoBox = VStack(Button("Inside").width(80).height(28)).width(200).height(100);
+    layoutTree(b.store, autoBox.id, 200, 100);
+    paintTree(b.store, autoBox.id, dl);
+    foreach (ref cmd; dl.cmds)
+        assert(cmd.op != DrawOp.ClipPush);
+
+    b.beginFrame();
+    dl.clear();
+    auto clippedBox = VStack(Button("Inside").width(80).height(28)).width(200).height(100).overflow(Overflow.clip);
     layoutTree(b.store, clippedBox.id, 200, 100);
     paintTree(b.store, clippedBox.id, dl);
     size_t clipPushes = 0;

@@ -221,9 +221,14 @@ struct App
         return pointers.focused;
     }
 
-    void focus(NodeId id) @safe nothrow
+    @property bool focusVisible() const @safe @nogc pure nothrow
     {
-        pointers.setFocus(ui.store, id);
+        return pointers.focusVisible;
+    }
+
+    void focus(NodeId id, bool keyboard = false) @safe nothrow
+    {
+        pointers.setFocus(ui.store, id, keyboard);
     }
 
     /// Resize the **logical** viewport; backend gets physical pixels.

@@ -311,6 +311,11 @@ private void layoutNode(ref NodeStore store, NodeId id, float x, float y,
     n._layoutValid = true;
 }
 
+private float collapsedGap(float prevEndMargin, float nextStartMargin, float stackSpacing) @safe @nogc pure nothrow
+{
+    return max(stackSpacing, max(prevEndMargin, nextStartMargin));
+}
+
 private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width) @safe
 {
     ref Node n = store[id];
@@ -355,25 +360,32 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
             const innerW = max(0.0f, width - n.padX * 2);
             float sumH = 0;
             size_t count = 0;
+            float prevEndMargin = 0;
             for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
             {
                 ref Node ch = store[c];
+                if (count == 0)
+                    sumH += ch.marginTop;
+                else
+                    sumH += collapsedGap(prevEndMargin, ch.marginTop, n.spacing);
                 float h = ch.height.resolve(0);
                 if (isNaN(h))
                 {
                     float cw = ch.width.resolve(innerW);
                     if (isNaN(cw))
-                        cw = innerW;
+                        cw = max(0.0f, innerW - ch.marginLeft - ch.marginRight);
                     h = measureIntrinsicHeight(store, c, cw);
                 }
                 const mh = ch.minHeight.resolve(0);
                 if (!isNaN(mh))
                     h = max(h, mh);
                 sumH += h;
+                prevEndMargin = ch.marginBottom;
                 count++;
             }
-            const gaps = count > 1 ? n.spacing * (count - 1) : 0;
-            return sumH + gaps + n.padY * 2;
+            if (count > 0)
+                sumH += prevEndMargin;
+            return sumH + n.padY * 2;
         }
     case NodeKind.HStack:
         {
@@ -381,6 +393,12 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
             if (n.flexWrap == FlexWrap.Wrap && innerW > 0)
             {
                 float x = 0, y = 0, rowH = 0, totalH = 0;
+                float prevRight = 0;
+                float prevRowBottom = 0;
+                bool firstRow = true;
+                bool firstInRow = true;
+                float curRowTop = 0;
+                float curRowBottom = 0;
                 for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
                 {
                     ref Node ch = store[c];
@@ -390,23 +408,37 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
                     if (cw > innerW && ((ch.kind == NodeKind.Text && ch.wrap)
                         || ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container
                         || ch.kind == NodeKind.HStack))
-                        cw = innerW;
+                        cw = max(0.0f, innerW - ch.marginLeft - ch.marginRight);
                     float chh = ch.height.resolve(0);
                     if (isNaN(chh))
                         chh = measureIntrinsicHeight(store, c, cw);
                     const mh = ch.minHeight.resolve(0);
                     if (!isNaN(mh))
                         chh = max(chh, mh);
-                    if (x > 0 && x + cw > innerW)
+                    const float leadGap = firstInRow ? ch.marginLeft : collapsedGap(prevRight, ch.marginLeft, n.spacing);
+                    if (!firstInRow && x + leadGap + cw + ch.marginRight > innerW)
                     {
-                        y += rowH + n.spacing;
-                        totalH = y;
-                        x = 0;
-                        rowH = 0;
+                        y += (firstRow ? curRowTop : 0) + rowH;
+                        prevRowBottom = curRowBottom;
+                        totalH = y + prevRowBottom;
+                        firstRow = false;
+                        x = ch.marginLeft;
+                        rowH = chh;
+                        curRowTop = ch.marginTop;
+                        curRowBottom = ch.marginBottom;
+                        firstInRow = false;
                     }
-                    x += cw + n.spacing;
-                    rowH = max(rowH, chh);
-                    totalH = max(totalH, y + rowH);
+                    else
+                    {
+                        x += leadGap + cw;
+                        rowH = max(rowH, chh);
+                        curRowTop = max(curRowTop, ch.marginTop);
+                        curRowBottom = max(curRowBottom, ch.marginBottom);
+                        firstInRow = false;
+                    }
+                    prevRight = ch.marginRight;
+                    const float rowStartOffset = firstRow ? curRowTop : collapsedGap(prevRowBottom, curRowTop, n.spacing);
+                    totalH = max(totalH, y + rowStartOffset + rowH + curRowBottom);
                 }
                 return totalH + n.padY * 2;
             }
@@ -430,7 +462,7 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
                 const mh = ch.minHeight.resolve(0);
                 if (!isNaN(mh))
                     chh = max(chh, mh);
-                maxH = max(maxH, chh);
+                maxH = max(maxH, chh + ch.marginTop + ch.marginBottom);
             }
             return maxH + n.padY * 2;
         }
@@ -516,7 +548,22 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         totalGrow += ch.flexGrow;
     }
 
-    const gaps = count > 1 ? p.spacing * (count - 1) : 0;
+    float gaps = 0;
+    foreach (i; 0 .. count)
+    {
+        ref Node ch = store[kids[i]];
+        const float startM = axis == Axis.Horizontal ? ch.marginLeft : ch.marginTop;
+        if (i == 0)
+            gaps += startM;
+        else
+        {
+            ref Node prev = store[kids[i - 1]];
+            const float prevEndM = axis == Axis.Horizontal ? prev.marginRight : prev.marginBottom;
+            gaps += collapsedGap(prevEndM, startM, p.spacing);
+        }
+        if (i + 1 == count)
+            gaps += axis == Axis.Horizontal ? ch.marginRight : ch.marginBottom;
+    }
     const mainSize = axis == Axis.Horizontal ? innerW : innerH;
     float free = mainSize - totalFixed - gaps;
     if (free < 0)
@@ -524,6 +571,11 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
 
     // Grow vs justify: flexGrow consumes free space first; else justify distributes it.
     float cursor = justifyStartOffset(p.justifyContent, free, count, totalGrow > 0);
+    if (count > 0)
+    {
+        ref Node firstCh = store[kids[0]];
+        cursor += axis == Axis.Horizontal ? firstCh.marginLeft : firstCh.marginTop;
+    }
     float gapExtra = 0;
     if (totalGrow <= 0 && count > 1)
     {
@@ -533,7 +585,9 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
             gapExtra = free / count;
     }
 
-    float contentMain = 0;
+    float contentMain = count > 0
+        ? (axis == Axis.Horizontal ? store[kids[0]].marginLeft : store[kids[0]].marginTop)
+        : 0;
     foreach (i; 0 .. count)
     {
         ref Node ch = store[kids[i]];
@@ -541,10 +595,12 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         if (totalGrow > 0 && ch.flexGrow > 0)
             main += free * (ch.flexGrow / totalGrow);
 
-        float crossAvail = axis == Axis.Horizontal ? innerH : innerW;
+        const float crossStartM = axis == Axis.Horizontal ? ch.marginTop : ch.marginLeft;
+        const float crossEndM = axis == Axis.Horizontal ? ch.marginBottom : ch.marginRight;
+        float crossAvail = max(0.0f, (axis == Axis.Horizontal ? innerH : innerW) - crossStartM - crossEndM);
         float cross = axis == Axis.Horizontal
-            ? ch.height.resolve(innerH)
-            : ch.width.resolve(innerW);
+            ? ch.height.resolve(crossAvail)
+            : ch.width.resolve(crossAvail);
         if (isNaN(cross))
         {
             if (ch.kind == NodeKind.Icon)
@@ -563,8 +619,8 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
                 cross = crossAvail;
         }
         const float minCross = axis == Axis.Horizontal
-            ? ch.minHeight.resolve(innerH)
-            : ch.minWidth.resolve(innerW);
+            ? ch.minHeight.resolve(crossAvail)
+            : ch.minWidth.resolve(crossAvail);
         if (!isNaN(minCross))
             cross = max(cross, minCross);
 
@@ -574,24 +630,24 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         if (axis == Axis.Horizontal)
         {
             cx = innerX + cursor + scrollOffX;
-            cy = alignCross(innerY, innerH, cross, p.alignItems) + scrollOffY;
+            cy = alignCross(innerY + crossStartM, crossAvail, cross, p.alignItems) + scrollOffY;
             cw = main;
-            chh = (p.alignItems == AlignItems.Stretch && isNaN(ch.height.resolve(innerH)))
-                ? innerH : cross;
+            chh = (p.alignItems == AlignItems.Stretch && isNaN(ch.height.resolve(crossAvail)))
+                ? crossAvail : cross;
         }
         else
         {
-            cx = alignCross(innerX, innerW, cross, p.alignItems) + scrollOffX;
+            cx = alignCross(innerX + crossStartM, crossAvail, cross, p.alignItems) + scrollOffX;
             cy = innerY + cursor + scrollOffY;
-            cw = (p.alignItems == AlignItems.Stretch && isNaN(ch.width.resolve(innerW)))
-                ? innerW : cross;
+            cw = (p.alignItems == AlignItems.Stretch && isNaN(ch.width.resolve(crossAvail)))
+                ? crossAvail : cross;
             chh = main;
             // When a VStack has forced height and a single auto-height stretched child (e.g. equal-height card wrapper),
-            // let that child stretch to the VStack's inner height.
+            // let that child stretch to the VStack's inner height (minus its own vertical margins).
             if (forceH && count == 1 && p.kind != NodeKind.ScrollView && p.alignItems == AlignItems.Stretch
                 && ch.height.kind == Length.Kind.Auto
                 && (ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container || ch.kind == NodeKind.HStack))
-                chh = innerH;
+                chh = max(0.0f, innerH - ch.marginTop - ch.marginBottom);
         }
 
         const bool stretchSingleChild = axis == Axis.Vertical && forceH && count == 1
@@ -608,7 +664,7 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         if (axis == Axis.Horizontal && (p.height.kind != Length.Kind.Auto || forceH)
             && (p.alignItems == AlignItems.Center || p.alignItems == AlignItems.End))
         {
-            const desiredY = alignCross(innerY, innerH, store[kids[i]].h, p.alignItems) + scrollOffY;
+            const desiredY = alignCross(innerY + crossStartM, crossAvail, store[kids[i]].h, p.alignItems) + scrollOffY;
             const dy = desiredY - store[kids[i]].y;
             if (dy > 0.25f || dy < -0.25f)
                 shiftSubtree(store, kids[i], 0, dy);
@@ -616,9 +672,19 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
 
         // If a child VStack/Container expanded vertically during layout (e.g. wrapped text), use actual laid-out main size!
         const actualMain = axis == Axis.Horizontal ? store[kids[i]].w : store[kids[i]].h;
-        const step = actualMain + p.spacing + gapExtra;
-        cursor += step;
-        contentMain += actualMain + (i + 1 < count ? p.spacing : 0);
+        float pairGap = 0;
+        if (i + 1 < count)
+        {
+            const float endM = axis == Axis.Horizontal ? store[kids[i]].marginRight : store[kids[i]].marginBottom;
+            const float nextStartM = axis == Axis.Horizontal ? store[kids[i + 1]].marginLeft : store[kids[i + 1]].marginTop;
+            pairGap = collapsedGap(endM, nextStartM, p.spacing);
+        }
+        else
+        {
+            pairGap = axis == Axis.Horizontal ? store[kids[i]].marginRight : store[kids[i]].marginBottom;
+        }
+        cursor += actualMain + pairGap + gapExtra;
+        contentMain += actualMain + pairGap;
     }
 
     // Grow and re-align children for auto-height HStack (covers wrapped text, nested stacks, Stretch/Center/End).
@@ -674,24 +740,31 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
     float y = 0;
     float rowH = 0;
     float contentH = 0;
+    float prevRight = 0;
+    float prevRowBottom = 0;
+    float curRowTop = 0;
+    float curRowBottom = 0;
+    bool firstRow = true;
+    bool firstInRow = true;
     size_t rowStart = 0;
 
     void finalizeRow(size_t endIdx)
     {
         if (rowH <= 0)
             return;
+        const float rowTopOffset = firstRow ? curRowTop : collapsedGap(prevRowBottom, curRowTop, p.spacing);
+        const float rowBaseY = innerY + y + rowTopOffset - p.scrollY;
         foreach (j; rowStart .. endIdx)
         {
             ref Node rch = store[kids[j]];
             if (p.alignItems == AlignItems.Stretch)
             {
                 if (rch.height.kind == Length.Kind.Auto && rch.h + 0.25f < rowH)
-                    layoutNode(store, kids[j], rch.x, rch.y, rch.w, rowH, true, true);
+                    layoutNode(store, kids[j], rch.x, rowBaseY + rch.marginTop, rch.w, rowH, true, true);
             }
             else if (p.alignItems == AlignItems.Center || p.alignItems == AlignItems.End)
             {
-                const rowTop = innerY + y - p.scrollY;
-                const desiredY = alignCross(rowTop, rowH, rch.h, p.alignItems);
+                const desiredY = alignCross(rowBaseY, rowH, rch.h, p.alignItems);
                 const dy = desiredY - rch.y;
                 if (dy > 0.25f || dy < -0.25f)
                     shiftSubtree(store, kids[j], 0, dy);
@@ -708,7 +781,7 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
         if (main > innerW && innerW > 0 && ((ch.kind == NodeKind.Text && ch.wrap)
             || ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container
             || ch.kind == NodeKind.HStack))
-            main = innerW;
+            main = max(0.0f, innerW - ch.marginLeft - ch.marginRight);
         float cross = ch.height.resolve(innerH);
         if (isNaN(cross))
             cross = ch.kind == NodeKind.Icon
@@ -717,24 +790,39 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
                     ? measureIntrinsicHeight(store, kid, main)
                     : ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padY * 2);
 
-        if (x > 0 && x + main > innerW)
+        const float leadGap = firstInRow ? ch.marginLeft : collapsedGap(prevRight, ch.marginLeft, p.spacing);
+        if (!firstInRow && x + leadGap + main + ch.marginRight > innerW)
         {
             finalizeRow(idx);
-            y += rowH + p.spacing;
-            contentH = y;
-            x = 0;
+            const float rowTopOffset = firstRow ? curRowTop : collapsedGap(prevRowBottom, curRowTop, p.spacing);
+            y += rowTopOffset + rowH;
+            prevRowBottom = curRowBottom;
+            firstRow = false;
+            x = ch.marginLeft;
             rowH = 0;
+            curRowTop = ch.marginTop;
+            curRowBottom = ch.marginBottom;
             rowStart = idx;
+            firstInRow = false;
         }
+        else
+        {
+            x += leadGap;
+            curRowTop = max(curRowTop, ch.marginTop);
+            curRowBottom = max(curRowBottom, ch.marginBottom);
+            firstInRow = false;
+        }
+        const float activeRowTopOffset = firstRow ? curRowTop : collapsedGap(prevRowBottom, curRowTop, p.spacing);
         const cx = innerX + x - p.scrollX;
-        const cy = innerY + y - p.scrollY;
+        const cy = innerY + y + activeRowTopOffset - p.scrollY;
         const forceWrapH = ch.height.kind != Length.Kind.Auto
             || (ch.kind != NodeKind.VStack && ch.kind != NodeKind.Container
                 && ch.kind != NodeKind.HStack && !(ch.kind == NodeKind.Text && ch.wrap));
         layoutNode(store, kid, cx, cy, main, cross, true, forceWrapH);
-        x += store[kid].w + p.spacing;
+        x += store[kid].w;
+        prevRight = ch.marginRight;
         rowH = max(rowH, store[kid].h);
-        contentH = max(contentH, y + rowH);
+        contentH = max(contentH, y + activeRowTopOffset + rowH + curRowBottom);
     }
     finalizeRow(kids.length);
     if (!forceH && p.height.kind == Length.Kind.Auto)
@@ -787,20 +875,30 @@ private float measureMainAuto(ref NodeStore store, NodeId id, Axis axis) @safe n
         float sum = 0;
         float maxVal = 0;
         size_t count;
+        float prevEndM = 0;
         for (auto c = ch.firstChild; c.valid; c = store[c].nextSibling)
         {
+            ref Node cn = store[c];
             float v = axis == Axis.Horizontal
-                ? store[c].width.resolve(0)
-                : store[c].height.resolve(0);
+                ? cn.width.resolve(0)
+                : cn.height.resolve(0);
             if (isNaN(v))
                 v = measureMainAuto(store, c, axis);
+            const float startM = axis == Axis.Horizontal ? cn.marginLeft : cn.marginTop;
+            const float endM = axis == Axis.Horizontal ? cn.marginRight : cn.marginBottom;
+            if (count == 0)
+                sum += startM;
+            else
+                sum += collapsedGap(prevEndM, startM, ch.spacing);
             sum += v;
-            maxVal = max(maxVal, v);
+            prevEndM = endM;
+            maxVal = max(maxVal, v + startM + endM);
             count++;
         }
-        const gaps = count > 1 ? ch.spacing * (count - 1) : 0;
+        if (count > 0)
+            sum += prevEndM;
         if (axis == childAxis)
-            res = sum + gaps + pad * 2;
+            res = sum + pad * 2;
         else
             res = maxVal + pad * 2;
     }
@@ -1125,4 +1223,39 @@ unittest
         const cy = n.y + n.h * 0.5f;
         assert(fabs(cy - 22.0f) <= 0.5f, "Expected HStack child vertically centered at y=22.0");
     }
+}
+
+unittest
+{
+    import dew.dsl;
+    import std.math : fabs;
+
+    UiBuilder ui;
+    beginUi(ui);
+    scope (exit)
+        endUi();
+
+    // Vertical margin collapsing: max(12, 8) == 12 (not additive 20)
+    auto a = Container().height(20).marginBottom(12);
+    auto b = Container().height(20).marginTop(8);
+    auto col = VStack(a, b).spacing(0).width(200);
+    layoutTree(ui.store, col.id, 200, 200);
+    assert(fabs((ui.store[b.id].y - (ui.store[a.id].y + ui.store[a.id].h)) - 12.0f) < 0.01f);
+    assert(fabs(ui.store[col.id].h - 52.0f) < 0.01f);
+
+    // stack spacing acts as a floor when margins are smaller
+    ui.beginFrame();
+    auto a2 = Container().height(20).marginBottom(4);
+    auto b2 = Container().height(20).marginTop(4);
+    auto col2 = VStack(a2, b2).spacing(8).width(200);
+    layoutTree(ui.store, col2.id, 200, 200);
+    assert(fabs((ui.store[b2.id].y - (ui.store[a2.id].y + ui.store[a2.id].h)) - 8.0f) < 0.01f);
+
+    // Horizontal margin collapsing: max(6, 10) == 10 (not additive 16)
+    ui.beginFrame();
+    auto h1 = Container().width(40).height(20).marginRight(6);
+    auto h2 = Container().width(40).height(20).marginLeft(10);
+    auto row = HStack(h1, h2).spacing(0).height(40);
+    layoutTree(ui.store, row.id, 200, 40);
+    assert(fabs((ui.store[h2.id].x - (ui.store[h1.id].x + ui.store[h1.id].w)) - 10.0f) < 0.01f);
 }

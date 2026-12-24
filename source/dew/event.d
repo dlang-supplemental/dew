@@ -36,6 +36,8 @@ struct PointerRouter
     ActivePointer[maxActivePointers] slots;
     /// Keyboard focus target (Tab cycle); `NodeId` invalid = none.
     NodeId focused;
+    /// True only when focus was moved via keyboard navigation (Tab / Shift+Tab), CSS `:focus-visible`.
+    bool focusVisible;
     /// Logical focus key preserved across `NodeStore.clear()` rebuilds.
     string focusedKey;
     private NodeKind _fallbackKind;
@@ -50,6 +52,7 @@ struct PointerRouter
         foreach (ref s; slots)
             s = ActivePointer.init;
         focused = NodeId.init;
+        focusVisible = false;
         focusedKey = null;
         _fallbackKind = NodeKind.init;
         _fallbackFocusable = false;
@@ -111,9 +114,10 @@ struct PointerRouter
         focused = NodeId.init;
     }
 
-    void setFocus(ref NodeStore store, NodeId id) @safe nothrow
+    void setFocus(ref NodeStore store, NodeId id, bool keyboard = false) @safe nothrow
     {
         focused = id;
+        focusVisible = keyboard && id.valid;
         if (id.valid && id.index < store.length && store[id].focusKey.length)
         {
             focusedKey = store[id].focusKey.idup;
@@ -211,7 +215,13 @@ struct PointerRouter
 
         if (ev.key == "Tab" && ev.phase == KeyPhase.Down)
         {
-            setFocus(store, nextFocusable(store, root, focused, !ev.shift));
+            if (focused.valid && focused.index < store.length && store[focused].consumesTab)
+            {
+                if (store[focused].onKey !is null)
+                    store[focused].onKey(ev);
+                return true;
+            }
+            setFocus(store, nextFocusable(store, root, focused, !ev.shift), true);
             return focused.valid;
         }
         if (focused.valid && focused.index < store.length)
@@ -282,7 +292,7 @@ private:
 
         if (n.focusable || n.kind == NodeKind.Button || n.kind == NodeKind.TextField
             || n.kind == NodeKind.CheckBox)
-            setFocus(store, hit);
+            setFocus(store, hit, false);
 
         deliverPointer(store, hit, ev);
         return true;
@@ -544,7 +554,8 @@ NodeId hitInteractive(ref NodeStore store, NodeId id, float x, float y, PointerE
     ref Node n = store[id];
     float lx = x, ly = y;
     n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
-    const bool clippedOut = ((n.overflow != Overflow.visible && n.clipContent) || n.kind == NodeKind.ScrollView)
+    const bool clippedOut = ((n.overflow == Overflow.clip || n.overflow == Overflow.hidden || n.clipContent)
+            || n.kind == NodeKind.ScrollView)
         && (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h);
     if (!clippedOut)
     {
@@ -666,8 +677,8 @@ private void collectFocusable(ref NodeStore store, NodeId id, ref NodeId[128] ou
     if (!id.valid || count >= outBuf.length)
         return;
     ref Node n = store[id];
-    if (n.focusable || n.kind == NodeKind.Button || n.kind == NodeKind.TextField
-        || n.kind == NodeKind.CheckBox)
+    if (n.tabFocus && (n.focusable || n.kind == NodeKind.Button || n.kind == NodeKind.TextField
+            || n.kind == NodeKind.CheckBox))
         outBuf[count++] = id;
     for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
         collectFocusable(store, c, outBuf, count);
@@ -871,4 +882,42 @@ unittest
     const sx = ui.store[pinnedSettings.id].x + ui.store[pinnedSettings.id].w * 0.5f;
     auto hitPinned = hitInteractive(ui.store, sidebar.id, sx, sy, mouseDown(sx, sy));
     assert(hitPinned == pinnedSettings.id);
+}
+
+unittest
+{
+    import dew.dsl;
+    import dew.layout : layoutTree;
+
+    UiBuilder ui;
+    beginUi(ui);
+    scope (exit)
+        endUi();
+
+    int editorTabs = 0;
+    auto b1 = Button("One").width(80).height(28);
+    auto skipped = Button("Skip").width(80).height(28).tabFocus(false);
+    auto editor = TextField("").width(120).height(28).consumesTab(true)
+        .onKey((KeyEvent ev) { if (ev.key == "Tab") editorTabs++; });
+    auto b2 = Button("Two").width(80).height(28);
+    auto root = VStack(b1, skipped, editor, b2).width(200).height(160);
+    layoutTree(ui.store, root.id, 200, 160);
+
+    PointerRouter router;
+    // Mouse click sets focused WITHOUT focusVisible
+    assert(router.dispatch(ui.store, root.id, mouseDown(10, 10)));
+    assert(router.focused == b1.id);
+    assert(!router.focusVisible);
+    // Tab skips tabFocus(false) node and enables focusVisible
+    assert(router.dispatchKey(ui.store, root.id, keyDown("Tab")));
+    assert(router.focused == editor.id);
+    assert(router.focusVisible);
+    // Focused consumesTab(true) node consumes Tab without shifting focus
+    assert(router.dispatchKey(ui.store, root.id, keyDown("Tab")));
+    assert(router.focused == editor.id);
+    assert(editorTabs == 1);
+    // Clicking again clears focusVisible
+    assert(router.dispatch(ui.store, root.id, mouseDown(10, 10)));
+    assert(router.focused == b1.id);
+    assert(!router.focusVisible);
 }

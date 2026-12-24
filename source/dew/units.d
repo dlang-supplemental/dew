@@ -71,10 +71,12 @@ enum FlexWrap : ubyte
     Wrap,
 }
 
-/// Box overflow / containment behavior (`clip` contains children by default; set `visible` to opt out).
+/// Box overflow / containment behavior (`auto_` does not clip non-scroll containers; set `clip`/`hidden` to clip).
 enum Overflow : ubyte
 {
+    auto_,
     clip,
+    hidden,
     visible,
 }
 

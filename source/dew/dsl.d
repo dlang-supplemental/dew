@@ -57,6 +57,48 @@ struct Widget
         return this;
     }
 
+    Widget margin(float v) @safe @nogc nothrow
+    {
+        n.marginTop = v;
+        n.marginBottom = v;
+        n.marginLeft = v;
+        n.marginRight = v;
+        return this;
+    }
+
+    Widget marginXY(float mx, float my) @safe @nogc nothrow
+    {
+        n.marginLeft = mx;
+        n.marginRight = mx;
+        n.marginTop = my;
+        n.marginBottom = my;
+        return this;
+    }
+
+    Widget marginTop(float v) @safe @nogc nothrow
+    {
+        n.marginTop = v;
+        return this;
+    }
+
+    Widget marginBottom(float v) @safe @nogc nothrow
+    {
+        n.marginBottom = v;
+        return this;
+    }
+
+    Widget marginLeft(float v) @safe @nogc nothrow
+    {
+        n.marginLeft = v;
+        return this;
+    }
+
+    Widget marginRight(float v) @safe @nogc nothrow
+    {
+        n.marginRight = v;
+        return this;
+    }
+
     Widget width(Length l) @safe @nogc nothrow
     {
         n.width = l;
@@ -132,7 +174,7 @@ struct Widget
     Widget overflow(Overflow o) @safe @nogc nothrow
     {
         n.overflow = o;
-        n.clipContent = (o == Overflow.clip);
+        n.clipContent = (o == Overflow.clip || o == Overflow.hidden);
         return this;
     }
 
@@ -160,7 +202,7 @@ struct Widget
         if (s.hasOverflow)
         {
             n.overflow = s.overflow;
-            n.clipContent = (s.overflow == Overflow.clip);
+            n.clipContent = (s.overflow == Overflow.clip || s.overflow == Overflow.hidden);
         }
         if (s.hasFontSize) n.fontSize = s.fontSize;
         if (s.hasBold) n.bold = s.bold;
@@ -408,6 +450,18 @@ struct Widget
         return this;
     }
 
+    Widget tabFocus(bool enable = true) @safe @nogc nothrow
+    {
+        n.tabFocus = enable;
+        return this;
+    }
+
+    Widget consumesTab(bool enable = true) @safe @nogc nothrow
+    {
+        n.consumesTab = enable;
+        return this;
+    }
+
     Widget placeholder(const(char)[] p) @safe @nogc nothrow
     {
         n.placeholder = p;
@@ -436,7 +490,7 @@ struct Widget
     Widget clipContent(bool enable = true) @safe @nogc nothrow
     {
         n.clipContent = enable;
-        n.overflow = enable ? Overflow.clip : Overflow.visible;
+        n.overflow = enable ? Overflow.clip : Overflow.auto_;
         return this;
     }
 

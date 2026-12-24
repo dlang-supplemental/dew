@@ -56,9 +56,11 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
         return;
     if (hasTransform)
         list.pushTransform(n.transform, n.x, n.y, n.w, n.h);
-    const bool wantsClip = (n.overflow != Overflow.visible && n.clipContent) || n.kind == NodeKind.ScrollView;
+    const bool wantsClip = (n.overflow == Overflow.clip || n.overflow == Overflow.hidden || n.clipContent)
+        || n.kind == NodeKind.ScrollView;
     const bool clipChildren = wantsClip && isContainerKind(n.kind);
-    const bool clipLeafText = n.overflow != Overflow.visible && n.clipContent && n.w > 0 && n.h > 0;
+    const bool clipLeafText = (n.overflow == Overflow.clip || n.overflow == Overflow.hidden || n.clipContent)
+        && n.w > 0 && n.h > 0;
     const childClip = clipChildren
         ? (hasTransform ? PaintClipRect.init : clipRect.intersect(n.x, n.y, n.w, n.h))
         : (hasTransform ? PaintClipRect.init : clipRect);

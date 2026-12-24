@@ -301,6 +301,83 @@ struct DisplayList
         cmds ~= d;
     }
 
+    private void emitCornerRoundedPath(float x, float y, float w, float h,
+        float rTL, float rTR, float rBR, float rBL) @safe nothrow
+    {
+        pathBegin();
+        pathMoveTo(x + rTL, y);
+        pathLineTo(x + w - rTR, y);
+        if (rTR > 0.01f)
+            pathQuadTo(x + w, y, x + w, y + rTR);
+        pathLineTo(x + w, y + h - rBR);
+        if (rBR > 0.01f)
+            pathQuadTo(x + w, y + h, x + w - rBR, y + h);
+        pathLineTo(x + rBL, y + h);
+        if (rBL > 0.01f)
+            pathQuadTo(x, y + h, x, y + h - rBL);
+        pathLineTo(x, y + rTL);
+        if (rTL > 0.01f)
+            pathQuadTo(x, y, x + rTL, y);
+        pathClose();
+    }
+
+    /// Fill a rectangle with independent per-corner radii `(rTL, rTR, rBR, rBL)`.
+    void fillCornerRoundedRect(float x, float y, float w, float h,
+        float rTL, float rTR, float rBR, float rBL, ColorRgba c) @safe nothrow
+    {
+        if (w <= 0 || h <= 0 || c.a == 0)
+            return;
+        const float maxR = (w < h ? w : h) * 0.5f;
+        rTL = rTL < 0 ? 0 : (rTL > maxR ? maxR : rTL);
+        rTR = rTR < 0 ? 0 : (rTR > maxR ? maxR : rTR);
+        rBR = rBR < 0 ? 0 : (rBR > maxR ? maxR : rBR);
+        rBL = rBL < 0 ? 0 : (rBL > maxR ? maxR : rBL);
+        if (rTL <= 0.01f && rTR <= 0.01f && rBR <= 0.01f && rBL <= 0.01f)
+        {
+            fillRect(x, y, w, h, c);
+            return;
+        }
+        import std.math : fabs;
+        if (fabs(rTL - rTR) <= 0.01f && fabs(rTL - rBR) <= 0.01f && fabs(rTL - rBL) <= 0.01f)
+        {
+            fillRoundedRect(x, y, w, h, rTL, c);
+            return;
+        }
+        emitCornerRoundedPath(x, y, w, h, rTL, rTR, rBR, rBL);
+        pathFill(c);
+    }
+
+    /// Stroke a rectangle with independent per-corner radii `(rTL, rTR, rBR, rBL)`.
+    void strokeCornerRoundedRect(float x, float y, float w, float h,
+        float rTL, float rTR, float rBR, float rBL, ColorRgba c, float width = 1f) @safe nothrow
+    {
+        if (w <= 0 || h <= 0 || width <= 0 || c.a == 0)
+            return;
+        const float maxR = (w < h ? w : h) * 0.5f;
+        rTL = rTL < 0 ? 0 : (rTL > maxR ? maxR : rTL);
+        rTR = rTR < 0 ? 0 : (rTR > maxR ? maxR : rTR);
+        rBR = rBR < 0 ? 0 : (rBR > maxR ? maxR : rBR);
+        rBL = rBL < 0 ? 0 : (rBL > maxR ? maxR : rBL);
+        if (rTL <= 0.01f && rTR <= 0.01f && rBR <= 0.01f && rBL <= 0.01f)
+        {
+            strokeRect(x, y, w, h, c, width, 0f);
+            return;
+        }
+        import std.math : fabs;
+        if (fabs(rTL - rTR) <= 0.01f && fabs(rTL - rBR) <= 0.01f && fabs(rTL - rBL) <= 0.01f)
+        {
+            strokeRect(x, y, w, h, c, width, rTL);
+            return;
+        }
+        const half = width * 0.5f;
+        emitCornerRoundedPath(x + half, y + half, w - width, h - width,
+            rTL > half ? rTL - half : 0f,
+            rTR > half ? rTR - half : 0f,
+            rBR > half ? rBR - half : 0f,
+            rBL > half ? rBL - half : 0f);
+        pathStroke(width, c, false);
+    }
+
     void fillCircle(float cx, float cy, float radius, ColorRgba c) @safe nothrow
     {
         xformPt(cx, cy);
@@ -590,4 +667,22 @@ unittest
 
     list.applyContentScale(ScaleFactor.uniform(1.5f));
     assert(list.cmds[0].w > 148 && list.cmds[0].w < 149);
+
+    // Per-corner rounded rect fast paths and asymmetric path emission
+    list.clear();
+    list.fillCornerRoundedRect(0, 0, 100, 30, 0, 0, 0, 0, ColorRgba.rgb(10, 20, 30));
+    assert(list.cmds.length == 1 && list.cmds[0].op == DrawOp.FillRect);
+
+    list.clear();
+    list.fillCornerRoundedRect(0, 0, 100, 30, 6, 6, 6, 6, ColorRgba.rgb(10, 20, 30));
+    assert(list.cmds.length == 1 && list.cmds[0].op == DrawOp.FillRoundedRect && list.cmds[0].param == 6);
+
+    list.clear();
+    list.fillCornerRoundedRect(0, 0, 100, 30, 6, 0, 0, 6, ColorRgba.rgb(10, 20, 30));
+    assert(list.cmds.length > 4 && list.cmds[0].op == DrawOp.PathBegin && list.cmds[$ - 1].op == DrawOp.PathFill);
+    int quadCount = 0;
+    foreach (ref cmd; list.cmds)
+        if (cmd.op == DrawOp.PathQuadTo)
+            quadCount++;
+    assert(quadCount == 2);
 }

@@ -70,6 +70,11 @@ struct Node
     /// Optional per-axis padding; negative means inherit `padding`.
     float paddingX = -1;
     float paddingY = -1;
+    /// Outer CSS-style margins (collapsed via `max(A, B)` between adjacent siblings).
+    float marginTop = 0;
+    float marginBottom = 0;
+    float marginLeft = 0;
+    float marginRight = 0;
     float flexGrow = 0;
     float fontSize = 14;
     bool bold;
@@ -80,7 +85,7 @@ struct Node
     AlignItems alignItems = AlignItems.Start;
     JustifyContent justifyContent = JustifyContent.Start;
     FlexWrap flexWrap = FlexWrap.NoWrap;
-    Overflow overflow = Overflow.clip;
+    Overflow overflow = Overflow.auto_;
     Transform2D transform;
     HitTestRole hitRole = HitTestRole.client;
     /// Optional anchor identifier for deep-linking & UI inspection.
@@ -121,6 +126,10 @@ struct Node
 
     /// Participates in Tab focus order when true (Buttons/fields are always focusable).
     bool focusable;
+    /// Controls whether Tab / Shift+Tab can visit this node (default true).
+    bool tabFocus = true;
+    /// When true, focused node consumes Tab via `onKey` instead of cycling focus (e.g. code editors).
+    bool consumesTab = false;
     /// CheckBox checked state / TextField password flag reuse.
     bool checked;
     bool password;
@@ -131,8 +140,8 @@ struct Node
     /// Visual overscroll displacement (px) for rubber-band / stretch bounceback (0 at rest).
     float overscrollY = 0;
     OverscrollPolicy overscrollPolicy = OverscrollPolicy.inheritDefault;
-    /// Clip children to the node's box when painting (defaults on; set `Overflow.visible` to opt out).
-    bool clipContent = true;
+    /// Clip children to the node's box when painting (only scroll views or explicit `clip`/`hidden` clip by default).
+    bool clipContent = false;
 
     /// Optional layered background stack with per-layer & group-level brightness/exposure/opacity.
     bool hasBackground;

@@ -31,7 +31,7 @@ struct RenderPolicy
 struct HostRenderCapabilities
 {
     FontSmoothingMode resolvedFont = FontSmoothingMode.subpixel;
-    VectorSmoothingMode resolvedVector = VectorSmoothingMode.linearAA;
+    VectorSmoothingMode resolvedVector = VectorSmoothingMode.srgbAA;
     string summary = "Host OS Default";
 }
 
@@ -160,7 +160,7 @@ HostRenderCapabilities detectHostRenderPolicy() @trusted
         if (!enabled)
         {
             caps.resolvedFont = FontSmoothingMode.aliased;
-            caps.resolvedVector = VectorSmoothingMode.linearAA;
+            caps.resolvedVector = VectorSmoothingMode.srgbAA;
             caps.summary = "Windows Font Smoothing Off";
             return caps;
         }
@@ -172,7 +172,7 @@ HostRenderCapabilities detectHostRenderPolicy() @trusted
             UINT orient = FE_FONTSMOOTHINGORIENTATIONRGB_;
             SystemParametersInfoW(SPI_GETFONTSMOOTHINGORIENTATION_, 0, &orient, 0);
             caps.resolvedFont = FontSmoothingMode.subpixel;
-            caps.resolvedVector = VectorSmoothingMode.linearAA;
+            caps.resolvedVector = VectorSmoothingMode.srgbAA;
             caps.summary = orient == FE_FONTSMOOTHINGORIENTATIONBGR_
                 ? "Windows ClearType (BGR subpixel)"
                 : "Windows ClearType (RGB subpixel)";
@@ -181,19 +181,19 @@ HostRenderCapabilities detectHostRenderPolicy() @trusted
         if (smoothType == FE_FONTSMOOTHINGSTANDARD_)
         {
             caps.resolvedFont = FontSmoothingMode.grayscale;
-            caps.resolvedVector = VectorSmoothingMode.linearAA;
+            caps.resolvedVector = VectorSmoothingMode.srgbAA;
             caps.summary = "Windows Standard Grayscale";
             return caps;
         }
         caps.resolvedFont = FontSmoothingMode.subpixel;
-        caps.resolvedVector = VectorSmoothingMode.linearAA;
+        caps.resolvedVector = VectorSmoothingMode.srgbAA;
         caps.summary = "Windows ClearType (RGB subpixel)";
         return caps;
     }
     else
     {
         caps.resolvedFont = FontSmoothingMode.subpixel;
-        caps.resolvedVector = VectorSmoothingMode.linearAA;
+        caps.resolvedVector = VectorSmoothingMode.srgbAA;
         caps.summary = "Host OS Default";
         return caps;
     }
