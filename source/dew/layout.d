@@ -847,7 +847,9 @@ private float measureMainAuto(ref NodeStore store, NodeId id, Axis axis) @safe n
                 // change (selected paint, accent vs bordered) cannot reflow neighbors.
                 // Same idea as Fluent Tab.reserveSelectedTabSpace: measure the
                 // current label in both weights; a new label is measured again.
-                const tw = ch.kind == NodeKind.Button
+                const reserve = ch.kind == NodeKind.Button
+                    || (ch.reserveBoldWidth && !ch.wrap);
+                const tw = reserve
                     ? max(measureText(label, ch.fontSize, false, ch.fontFamily),
                         measureText(label, ch.fontSize, true, ch.fontFamily))
                     : measureText(label, ch.fontSize, ch.bold, ch.fontFamily);

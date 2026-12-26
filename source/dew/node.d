@@ -78,6 +78,9 @@ struct Node
     float flexGrow = 0;
     float fontSize = 14;
     bool bold;
+    /// Measure this text at the heavier of regular and bold, so a later weight
+    /// change with the same string cannot reflow neighbors. Wrapping text ignores this.
+    bool reserveBoldWidth;
     /// Optional explicit font face (empty/null = host default UI font).
     const(char)[] fontFamily;
     /// Word-wrap `NodeKind.Text` within its laid-out width.

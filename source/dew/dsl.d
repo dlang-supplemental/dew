@@ -123,6 +123,14 @@ struct Widget
         return this;
     }
 
+    /// Keep the laid-out width of the current label at max(regular, bold).
+    /// A later bold toggle with the same text keeps that width. A new string is measured again.
+    Widget reserveBoldWidth(bool on = true) @safe @nogc nothrow
+    {
+        n.reserveBoldWidth = on;
+        return this;
+    }
+
     Widget minWidth(Length l) @safe @nogc nothrow
     {
         n.minWidth = l;

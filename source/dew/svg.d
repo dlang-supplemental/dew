@@ -31,7 +31,9 @@ immutable(IconGlyph) parseSvgIcon(string svgXml, string name = "svg-icon",
     }
 
     IconLayer[] layers;
-    // Parse element tags sequentially
+    SvgPaint[] paints;
+    paints ~= SvgPaint.init;
+    // Parse element tags sequentially. Root `<svg>` and `<g>` paint is inherited.
     size_t i = 0;
     while (i < svgXml.length)
     {
@@ -45,32 +47,41 @@ immutable(IconGlyph) parseSvgIcon(string svgXml, string name = "svg-icon",
             break;
         auto tag = svgXml[i + 1 .. closeIdx];
         i = closeIdx + 1;
-        if (!tag.length || tag[0] == '/' || tag[0] == '?' || tag[0] == '!')
+        if (!tag.length || tag[0] == '?' || tag[0] == '!')
             continue;
+        if (tag[0] == '/')
+        {
+            auto closed = readTagName(tag[1 .. $]);
+            if ((closed == "svg" || closed == "g") && paints.length > 1)
+                paints.length = paints.length - 1;
+            continue;
+        }
 
         auto tagName = readTagName(tag);
-        if (tagName == "svg" || tagName == "g" || tagName == "defs" || tagName == "title")
+        if (tagName == "defs" || tagName == "title")
             continue;
+        if (tagName == "svg" || tagName == "g")
+        {
+            auto next = paints[$ - 1];
+            applySvgPaint(next, tag);
+            const selfClosing = tag.length && tag[$ - 1] == '/';
+            if (!selfClosing)
+                paints ~= next;
+            else
+                paints[$ - 1] = next;
+            continue;
+        }
+
+        auto paint = paints[$ - 1];
+        applySvgPaint(paint, tag);
 
         IconLayer layer;
         layer.slot = defaultSlot;
-        layer.strokeWidth = 1.85f;
-        layer.roundCap = true;
+        layer.strokeWidth = paint.strokeWidth;
+        layer.roundCap = paint.roundCap;
 
-        const strokeAttr = extractAttr(tag, "stroke");
-        const fillAttr = extractAttr(tag, "fill");
-        const swAttr = extractAttr(tag, "stroke-width");
-        const capAttr = extractAttr(tag, "stroke-linecap");
-
-        if (capAttr == "butt" || capAttr == "square")
-            layer.roundCap = false;
-        if (swAttr.length)
-        {
-            size_t sp = 0;
-            float swv = 1.85f;
-            if (parseFloatToken(swAttr, sp, swv) && swv > 0)
-                layer.strokeWidth = swv;
-        }
+        const strokeAttr = paint.stroke;
+        const fillAttr = paint.fill;
         if (fillAttr.length && fillAttr != "none" && (strokeAttr.length == 0 || strokeAttr == "none"))
         {
             layer.fill = true;
@@ -150,6 +161,37 @@ immutable(IconGlyph) parseSvgIcon(string svgXml, string name = "svg-icon",
     }
 
     return immutable(IconGlyph)(name, vb, layers.idup);
+}
+
+private struct SvgPaint
+{
+    string stroke;
+    string fill;
+    float strokeWidth = 1.85f;
+    bool roundCap = true;
+}
+
+private void applySvgPaint(ref SvgPaint paint, string tag) @safe
+{
+    const strokeAttr = extractAttr(tag, "stroke");
+    const fillAttr = extractAttr(tag, "fill");
+    const swAttr = extractAttr(tag, "stroke-width");
+    const capAttr = extractAttr(tag, "stroke-linecap");
+    if (strokeAttr.length)
+        paint.stroke = strokeAttr;
+    if (fillAttr.length)
+        paint.fill = fillAttr;
+    if (capAttr == "butt" || capAttr == "square")
+        paint.roundCap = false;
+    else if (capAttr == "round")
+        paint.roundCap = true;
+    if (swAttr.length)
+    {
+        size_t sp = 0;
+        float swv = paint.strokeWidth;
+        if (parseFloatToken(swAttr, sp, swv) && swv > 0)
+            paint.strokeWidth = swv;
+    }
 }
 
 private IconPrim[] parseSvgPath(string d) @safe
@@ -730,7 +772,16 @@ unittest
     assert(glyph.viewBox == 24f);
     assert(glyph.layers.length == 3);
     assert(glyph.layers[0].prims.length == 2);
+    assert(glyph.layers[0].strokeWidth == 2f);
+    assert(glyph.layers[1].strokeWidth == 2f);
+    assert(glyph.layers[2].strokeWidth == 2f);
+    assert(glyph.layers[0].roundCap);
     assert(glyph.layers[2].prims[0].op == IconOp.circle);
+
+    enum overrideSvg = `<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 12h16" stroke-width="3"/></svg>`;
+    auto overrideGlyph = parseSvgIcon(overrideSvg, "override");
+    assert(overrideGlyph.layers.length == 1);
+    assert(overrideGlyph.layers[0].strokeWidth == 3f);
 
     enum arcSvg = `<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9"/></svg>`;
     auto arcGlyph = parseSvgIcon(arcSvg, "arc");

@@ -140,7 +140,7 @@ string vectorSmoothingLabel(VectorSmoothingMode m) @safe pure nothrow
 }
 
 /// Query host OS font smoothing / ClearType settings so `osDefault` inherits native policy.
-HostRenderCapabilities detectHostRenderPolicy() @trusted
+HostRenderCapabilities detectHostRenderPolicy() @trusted nothrow @nogc
 {
     HostRenderCapabilities caps;
     version (Windows)

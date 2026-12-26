@@ -5,9 +5,26 @@
 module dew.raster;
 
 import dew.cache;
+import dew.render_policy : VectorSmoothingMode;
 import dew.resample;
 import std.algorithm : clamp, max, min;
 import std.math : ceil, cos, fabs, floor, sin, sqrt, PI;
+
+/// Vector blend used by the current raster pass. Hosts set this from `RenderPolicy`.
+private VectorSmoothingMode gRasterVectorSmoothing = VectorSmoothingMode.srgbAA;
+
+/// Choose how later raster blends treat edge coverage. `osDefault` keeps sRGB AA.
+void setRasterVectorSmoothing(VectorSmoothingMode mode) @safe @nogc nothrow
+{
+    gRasterVectorSmoothing = mode == VectorSmoothingMode.osDefault
+        ? VectorSmoothingMode.srgbAA
+        : mode;
+}
+
+VectorSmoothingMode rasterVectorSmoothing() @safe @nogc nothrow
+{
+    return gRasterVectorSmoothing;
+}
 
 /// Compile-time 8-bit sRGB -> 12-bit linear LUT (0..4095).
 immutable ushort[256] srgbToLin12 = () {
@@ -73,6 +90,12 @@ void blendPixelGamma(ubyte* dstPx, bool isBgra, ubyte r, ubyte g, ubyte b, ubyte
 {
     if (a == 0)
         return;
+    if (gRasterVectorSmoothing == VectorSmoothingMode.crisp)
+    {
+        if (a < 128)
+            return;
+        a = 255;
+    }
     if (a == 255)
     {
         if (isBgra)
@@ -93,6 +116,24 @@ void blendPixelGamma(ubyte* dstPx, bool isBgra, ubyte r, ubyte g, ubyte b, ubyte
 
     const uint sa = a;
     const uint invA = 255u - sa;
+    if (gRasterVectorSmoothing == VectorSmoothingMode.linearAA)
+    {
+        if (isBgra)
+        {
+            dstPx[0] = cast(ubyte) div255Fast(cast(uint) b * sa + dstPx[0] * invA + 127u);
+            dstPx[1] = cast(ubyte) div255Fast(cast(uint) g * sa + dstPx[1] * invA + 127u);
+            dstPx[2] = cast(ubyte) div255Fast(cast(uint) r * sa + dstPx[2] * invA + 127u);
+        }
+        else
+        {
+            dstPx[0] = cast(ubyte) div255Fast(cast(uint) r * sa + dstPx[0] * invA + 127u);
+            dstPx[1] = cast(ubyte) div255Fast(cast(uint) g * sa + dstPx[1] * invA + 127u);
+            dstPx[2] = cast(ubyte) div255Fast(cast(uint) b * sa + dstPx[2] * invA + 127u);
+        }
+        dstPx[3] = 255;
+        return;
+    }
+
     const uint lr = srgbToLin12[r];
     const uint lg = srgbToLin12[g];
     const uint lb = srgbToLin12[b];

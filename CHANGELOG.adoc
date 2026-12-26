@@ -2,6 +2,14 @@
 
 See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlang-supplemental Docs Hub Changelog].
 
+== 2026-12-26
+
+=== Inherit root SVG stroke attributes and honor vector smoothing
+
+* **`dew.svg`:** `parseSvgIcon` now inherits `stroke`, `fill`, `stroke-width`, and `stroke-linecap` from the root `<svg>` and from `<g>`. A Lucide icon with `stroke-width="2"` on the root keeps width 2 instead of the old 1.85 default. A child attribute still overrides the inherited one.
+* **`dew.raster`:** `setRasterVectorSmoothing` selects sRGB AA, linear AA, or crisp edges. Hosts pass the active `RenderPolicy.vectorSmoothing` before painting icon strokes.
+* **`dew.layout`:** `Widget.reserveBoldWidth` measures a non-wrapping text run at the heavier of regular and bold, so a later weight change with the same string keeps its width.
+
 == 2026-12-25
 
 === Size buttons from the heavier of regular and bold text
