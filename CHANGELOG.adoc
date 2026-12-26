@@ -2,6 +2,12 @@
 
 See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlang-supplemental Docs Hub Changelog].
 
+== 2026-12-25
+
+=== Size buttons from the heavier of regular and bold text
+
+* **`dew.layout` button measure:** Auto-width `NodeKind.Button` now uses `max(regular, bold)` of the current label instead of the live `bold` flag, so a later weight change cannot reflow neighboring controls. Text, text fields, and checkboxes still measure with their current weight.
+
 == 2026-12-21
 
 === Fix vertical alignment of auto-height containers in fixed-height HStacks (0.1.23)

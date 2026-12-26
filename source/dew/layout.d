@@ -842,8 +842,18 @@ private float measureMainAuto(ref NodeStore store, NodeId id, Axis axis) @safe n
             if (ch.kind == NodeKind.CheckBox)
                 res = measureText(label, ch.fontSize, ch.bold, ch.fontFamily) + ch.padX * 2 + ch.fontSize + 8;
             else
-                res = measureText(label, ch.fontSize, ch.bold, ch.fontFamily) + ch.padX * 2
+            {
+                // Buttons reserve the heavier of regular and bold so a later weight
+                // change (selected paint, accent vs bordered) cannot reflow neighbors.
+                // Same idea as Fluent Tab.reserveSelectedTabSpace: measure the
+                // current label in both weights; a new label is measured again.
+                const tw = ch.kind == NodeKind.Button
+                    ? max(measureText(label, ch.fontSize, false, ch.fontFamily),
+                        measureText(label, ch.fontSize, true, ch.fontFamily))
+                    : measureText(label, ch.fontSize, ch.bold, ch.fontFamily);
+                res = tw + ch.padX * 2
                     + (ch.kind == NodeKind.Button || ch.kind == NodeKind.TextField ? 16 : 0);
+            }
         }
         else if (ch.kind == NodeKind.TextField && ch.multiline)
         {
@@ -1090,6 +1100,29 @@ unittest
     assert(store[id1].w >= 105f);
     assert(store[id2].w >= 80f);
     assert(store[id3].w >= 80f);
+}
+
+unittest
+{
+    // Button boxes keep the bold measure even when the live bold flag flips.
+    NodeStore store;
+    Node rowN;
+    rowN.kind = NodeKind.HStack;
+    auto row = store.alloc(rowN);
+
+    Node regularN, boldN;
+    regularN.kind = NodeKind.Button;
+    regularN.text = "Secondary";
+    regularN.fontSize = 13;
+    regularN.bold = false;
+    boldN = regularN;
+    boldN.bold = true;
+    auto idR = store.alloc(regularN);
+    auto idB = store.alloc(boldN);
+    store.appendChild(row, idR);
+    store.appendChild(row, idB);
+    layoutTree(store, row, 800, 40);
+    assert(store[idR].w == store[idB].w);
 }
 
 unittest
