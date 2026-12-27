@@ -124,7 +124,7 @@ else
 
             ColorRgba bg = list.hasClearColor ? list.clearColor : clearColor;
             recordScene(list);
-            ctx.render(scene, bg.r, bg.g, bg.b, 255);
+            ctx.render(scene, bg.r, bg.g, bg.b, bg.a);
         }
 
         override bool captureRgba(out ubyte[] rgba, out uint w, out uint h) @trusted
@@ -136,7 +136,7 @@ else
             rgba = new ubyte[cast(size_t) w * h * 4];
             ColorRgba bg = lastList.hasClearColor ? lastList.clearColor : clearColor;
             recordScene(lastList);
-            return ctx.captureRgba(scene, bg.r, bg.g, bg.b, 255, rgba);
+            return ctx.captureRgba(scene, bg.r, bg.g, bg.b, bg.a, rgba);
         }
 
         override void shutdown() @trusted
@@ -301,6 +301,14 @@ else
                             cast(VelloImageFit) cmd.imageFit,
                             cmd.imageAlignX, cmd.imageAlignY,
                             cmd.imageTileScale, iq, cmd.cornerRadius);
+                    }
+                    break;
+                case DrawOp.GlassRegion:
+                    {
+                        import std.algorithm : clamp;
+                        const ubyte effA = cast(ubyte)(cmd.color.a * clamp(cmd.c1y, 0.12f, 0.9f));
+                        scene.fillRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
+                            cmd.color.r, cmd.color.g, cmd.color.b, effA);
                     }
                     break;
                 }

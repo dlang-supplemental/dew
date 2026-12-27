@@ -135,6 +135,13 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
                     cmd.pixels, cmd.alpha, cmd.imageFit, cmd.imageAlignX, cmd.imageAlignY,
                     cmd.imageTileScale, cmd.cornerRadius, &imageCache, rctx);
                 break;
+            case DrawOp.GlassRegion:
+                {
+                    const ubyte effA = cast(ubyte)(cmd.color.a * clamp(cmd.c1y, 0.12f, 0.9f));
+                    fillRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
+                        cmd.color.r, cmd.color.g, cmd.color.b, effA);
+                }
+                break;
             }
         }
         frameCount++;

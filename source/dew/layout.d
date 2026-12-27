@@ -418,11 +418,11 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
                     const float leadGap = firstInRow ? ch.marginLeft : collapsedGap(prevRight, ch.marginLeft, n.spacing);
                     if (!firstInRow && x + leadGap + cw + ch.marginRight > innerW)
                     {
-                        y += (firstRow ? curRowTop : 0) + rowH;
+                        y += (firstRow ? curRowTop : collapsedGap(prevRowBottom, curRowTop, n.spacing)) + rowH;
                         prevRowBottom = curRowBottom;
                         totalH = y + prevRowBottom;
                         firstRow = false;
-                        x = ch.marginLeft;
+                        x = ch.marginLeft + cw;
                         rowH = chh;
                         curRowTop = ch.marginTop;
                         curRowBottom = ch.marginBottom;
@@ -788,7 +788,7 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
                 ? ch.iconSize + ch.padY * 2
                 : (ch.kind == NodeKind.Text && ch.wrap
                     ? measureIntrinsicHeight(store, kid, main)
-                    : ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padY * 2);
+                    : ch.fontSize * ((ch.bold || (ch.reserveBoldWidth && !ch.wrap)) ? 1.4f : 1.25f) + ch.padY * 2);
 
         const float leadGap = firstInRow ? ch.marginLeft : collapsedGap(prevRight, ch.marginLeft, p.spacing);
         if (!firstInRow && x + leadGap + main + ch.marginRight > innerW)
@@ -868,7 +868,7 @@ private float measureMainAuto(ref NodeStore store, NodeId id, Axis axis) @safe n
             res = lines * ch.fontSize * 1.35f + ch.padY * 2;
         }
         else
-            res = ch.fontSize * (ch.bold ? 1.4f : 1.25f) + ch.padY * 2;
+            res = ch.fontSize * ((ch.bold || (ch.reserveBoldWidth && !ch.wrap)) ? 1.4f : 1.25f) + ch.padY * 2;
     }
     else if (ch.kind == NodeKind.Icon)
         res = ch.iconSize + (axis == Axis.Horizontal ? ch.padX : ch.padY) * 2;
@@ -1293,4 +1293,17 @@ unittest
     auto row = HStack(h1, h2).spacing(0).height(40);
     layoutTree(ui.store, row.id, 200, 40);
     assert(fabs((ui.store[h2.id].x - (ui.store[h1.id].x + ui.store[h1.id].w)) - 10.0f) < 0.01f);
+
+    // 3-row wrapped HStack intrinsic height matches layoutWrappedRow (no ScrollView overflow)
+    ui.beginFrame();
+    auto w1 = Container().width(110).height(24).marginXY(0, 4);
+    auto w2 = Container().width(110).height(24).marginXY(0, 4);
+    auto w3 = Container().width(110).height(24).marginXY(0, 4);
+    auto wrapBar = HStack(w1, w2, w3).spacing(6).flexWrap(FlexWrap.Wrap).width(Length.percent(100));
+    auto scroll = ScrollView(Container().height(50)).flexGrow(1).minHeight(0).width(Length.percent(100));
+    auto col3 = VStack(wrapBar, scroll).spacing(0).width(150).height(200);
+    layoutTree(ui.store, col3.id, 150, 200);
+    // Expected 3 rows: top(4)+24 + gap(6)+24 + gap(6)+24 + bottom(4) = 92
+    assert(fabs(ui.store[wrapBar.id].h - 92.0f) < 0.1f);
+    assert(ui.store[scroll.id].y + ui.store[scroll.id].h <= ui.store[col3.id].y + ui.store[col3.id].h + 0.1f);
 }

@@ -90,6 +90,8 @@ struct Node
     FlexWrap flexWrap = FlexWrap.NoWrap;
     Overflow overflow = Overflow.auto_;
     Transform2D transform;
+    /// Subtree opacity multiplier (`0.0` transparent .. `1.0` opaque).
+    float opacity = 1.0f;
     HitTestRole hitRole = HitTestRole.client;
     /// Optional anchor identifier for deep-linking & UI inspection.
     const(char)[] anchorId;

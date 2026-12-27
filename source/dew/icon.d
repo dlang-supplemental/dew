@@ -224,7 +224,37 @@ void emitIcon(ref DisplayList list, const(IconGlyph)* glyph, float x, float y, f
                 break;
             case IconOp.rect:
                 flushPath();
-                if (layer.fill)
+                if (list.hasRotation())
+                {
+                    const rx = sx(p.a), ry = sy(p.b), rw = p.c * s, rh = p.d * s;
+                    const rr = min(p.e * s, min(rw, rh) * 0.5f);
+                    list.pathBegin();
+                    if (rr > 0.01f)
+                    {
+                        list.pathMoveTo(rx + rr, ry);
+                        list.pathLineTo(rx + rw - rr, ry);
+                        list.pathQuadTo(rx + rw, ry, rx + rw, ry + rr);
+                        list.pathLineTo(rx + rw, ry + rh - rr);
+                        list.pathQuadTo(rx + rw, ry + rh, rx + rw - rr, ry + rh);
+                        list.pathLineTo(rx + rr, ry + rh);
+                        list.pathQuadTo(rx, ry + rh, rx, ry + rh - rr);
+                        list.pathLineTo(rx, ry + rr);
+                        list.pathQuadTo(rx, ry, rx + rr, ry);
+                    }
+                    else
+                    {
+                        list.pathMoveTo(rx, ry);
+                        list.pathLineTo(rx + rw, ry);
+                        list.pathLineTo(rx + rw, ry + rh);
+                        list.pathLineTo(rx, ry + rh);
+                    }
+                    list.pathClose();
+                    if (layer.fill)
+                        list.pathFill(col);
+                    else
+                        list.pathStroke(sw > 0.5f ? sw : 0.5f, col, layer.roundCap);
+                }
+                else if (layer.fill)
                     list.fillRoundedRect(sx(p.a), sy(p.b), p.c * s, p.d * s, p.e * s, col);
                 else
                     list.strokeRoundedRect(sx(p.a), sy(p.b), p.c * s, p.d * s, p.e * s, col, sw > 0.5f ? sw : 0.5f);

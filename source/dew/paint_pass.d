@@ -51,9 +51,14 @@ private bool isContainerKind(NodeKind k) @safe @nogc pure nothrow
 private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, PaintClipRect clipRect) @safe
 {
     ref Node n = store[id];
+    const hasOpacity = n.opacity < 0.999f;
+    if (n.opacity <= 0.001f)
+        return;
     const hasTransform = !n.transform.isIdentity();
     if (!hasTransform && clipRect.outside(n.x, n.y, n.w, n.h))
         return;
+    if (hasOpacity)
+        list.pushOpacity(n.opacity);
     if (hasTransform)
         list.pushTransform(n.transform, n.x, n.y, n.w, n.h);
     const bool wantsClip = (n.overflow == Overflow.clip || n.overflow == Overflow.hidden || n.clipContent)
@@ -211,6 +216,8 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
         list.clipPop();
     if (hasTransform)
         list.popTransform();
+    if (hasOpacity)
+        list.popOpacity();
 }
 
 private float min(float a, float b) @safe @nogc pure nothrow

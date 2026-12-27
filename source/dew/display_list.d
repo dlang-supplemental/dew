@@ -26,6 +26,7 @@ enum DrawOp : ubyte
     PathFill,
     PathStroke,
     ImageBlit,
+    GlassRegion,
 }
 
 struct ColorRgba
@@ -130,12 +131,54 @@ struct DisplayList
 
     private ActiveTransform[16] transformStack;
     private size_t transformDepth;
+    private float[16] opacityStack;
+    private size_t opacityDepth;
 
     void clear() @trusted nothrow
     {
         cmds.length = 0;
         cmds.assumeSafeAppend();
         transformDepth = 0;
+        opacityDepth = 0;
+    }
+
+    void pushOpacity(float o) @safe @nogc nothrow
+    {
+        if (opacityDepth >= opacityStack.length)
+            return;
+        const clamped = o < 0.0f ? 0.0f : (o > 1.0f ? 1.0f : o);
+        const cur = opacityDepth == 0 ? 1.0f : opacityStack[opacityDepth - 1];
+        opacityStack[opacityDepth++] = cur * clamped;
+    }
+
+    void popOpacity() @safe @nogc nothrow
+    {
+        if (opacityDepth > 0)
+            opacityDepth--;
+    }
+
+    float currentOpacity() const @safe @nogc pure nothrow
+    {
+        return opacityDepth == 0 ? 1.0f : opacityStack[opacityDepth - 1];
+    }
+
+    bool hasRotation() const @safe @nogc pure nothrow
+    {
+        if (transformDepth == 0)
+            return false;
+        import std.math : fabs;
+        return fabs(transformStack[transformDepth - 1].t.rotateRad) > 1e-4f;
+    }
+
+    private ColorRgba applyOpacity(ColorRgba c) const @safe @nogc pure nothrow
+    {
+        if (opacityDepth == 0)
+            return c;
+        const float o = opacityStack[opacityDepth - 1];
+        if (o >= 0.999f)
+            return c;
+        const int a = cast(int)(c.a * o + 0.5f);
+        return ColorRgba(c.r, c.g, c.b, cast(ubyte)(a < 0 ? 0 : (a > 255 ? 255 : a)));
     }
 
     void pushTransform(Transform2D t, float boxX, float boxY, float boxW, float boxH) @safe @nogc nothrow
@@ -188,7 +231,7 @@ struct DisplayList
         d.y = y;
         d.w = w * xformScaleX();
         d.h = h * xformScaleY();
-        d.color = c;
+        d.color = applyOpacity(c);
         cmds ~= d;
     }
 
@@ -201,7 +244,7 @@ struct DisplayList
         d.y = y;
         d.w = w * xformScaleX();
         d.h = h * xformScaleY();
-        d.color = c;
+        d.color = applyOpacity(c);
         d.param = width * xformScale();
         d.cornerRadius = cornerRadius * xformScale();
         cmds ~= d;
@@ -222,8 +265,8 @@ struct DisplayList
         d.y = y;
         d.w = w * xformScaleX();
         d.h = h * xformScaleY();
-        d.color = from;
-        d.color2 = to;
+        d.color = applyOpacity(from);
+        d.color2 = applyOpacity(to);
         d.gradAngleDeg = angleDeg;
         d.hasGradient = true;
         d.param = width * xformScale();
@@ -242,8 +285,8 @@ struct DisplayList
         d.w = w * xformScaleX();
         d.h = h * xformScaleY();
         d.param = radius * xformScale();
-        d.color = from;
-        d.color2 = to;
+        d.color = applyOpacity(from);
+        d.color2 = applyOpacity(to);
         d.gradAngleDeg = angleDeg;
         d.hasGradient = true;
         cmds ~= d;
@@ -297,7 +340,7 @@ struct DisplayList
         d.w = w * xformScaleX();
         d.h = h * xformScaleY();
         d.param = radius * xformScale();
-        d.color = c;
+        d.color = applyOpacity(c);
         cmds ~= d;
     }
 
@@ -386,7 +429,7 @@ struct DisplayList
         d.x = cx;
         d.y = cy;
         d.param = radius * xformScale();
-        d.color = c;
+        d.color = applyOpacity(c);
         cmds ~= d;
     }
 
@@ -399,7 +442,7 @@ struct DisplayList
         d.y = cy;
         d.w = radius * xformScale();
         d.param = strokeW * xformScale();
-        d.color = c;
+        d.color = applyOpacity(c);
         cmds ~= d;
     }
 
@@ -414,7 +457,7 @@ struct DisplayList
         d.w = x2;
         d.h = y2;
         d.param = strokeW * xformScale();
-        d.color = c;
+        d.color = applyOpacity(c);
         cmds ~= d;
     }
 
@@ -430,7 +473,7 @@ struct DisplayList
         d.bold = bold;
         d.text = text;
         d.fontFamily = fontFamily;
-        d.color = c;
+        d.color = applyOpacity(c);
         cmds ~= d;
     }
 
@@ -520,7 +563,7 @@ struct DisplayList
     {
         DrawCmd d;
         d.op = DrawOp.PathFill;
-        d.color = c;
+        d.color = applyOpacity(c);
         cmds ~= d;
     }
 
@@ -529,7 +572,7 @@ struct DisplayList
         DrawCmd d;
         d.op = DrawOp.PathStroke;
         d.param = width * xformScale();
-        d.color = c;
+        d.color = applyOpacity(c);
         d.roundCap = roundCap;
         cmds ~= d;
     }
@@ -550,12 +593,30 @@ struct DisplayList
         d.srcW = srcW;
         d.srcH = srcH;
         d.pixels = pixels;
-        d.alpha = alpha;
+        d.alpha = alpha * currentOpacity();
         d.imageFit = fit;
         d.imageAlignX = alignX;
         d.imageAlignY = alignY;
         d.imageTileScale = tileScale * xformScale();
         d.cornerRadius = cornerRadius * xformScale();
+        cmds ~= d;
+    }
+
+    /// Inline sub-surface frosted/refractive glass region painted BEFORE child widgets.
+    void glassRegion(float x, float y, float w, float h, float radius,
+        float frost, float tintAlpha, ColorRgba tint) @safe nothrow
+    {
+        xformPt(x, y);
+        DrawCmd d;
+        d.op = DrawOp.GlassRegion;
+        d.x = x;
+        d.y = y;
+        d.w = w * xformScaleX();
+        d.h = h * xformScaleY();
+        d.param = radius * xformScale();
+        d.c1x = frost;
+        d.c1y = tintAlpha;
+        d.color = applyOpacity(tint);
         cmds ~= d;
     }
     /// Multiply geometry into physical pixels using `scale` (no-op when identity).
@@ -577,11 +638,12 @@ struct DisplayList
             case DrawOp.FillRoundedRect:
             case DrawOp.ClipPush:
             case DrawOp.ImageBlit:
+            case DrawOp.GlassRegion:
                 d.x *= sx;
                 d.y *= sy;
                 d.w *= sx;
                 d.h *= sy;
-                if (d.op == DrawOp.StrokeRect || d.op == DrawOp.FillRoundedRect)
+                if (d.op == DrawOp.StrokeRect || d.op == DrawOp.FillRoundedRect || d.op == DrawOp.GlassRegion)
                     d.param *= sAvg;
                 if (d.op == DrawOp.StrokeRect || d.op == DrawOp.ImageBlit)
                     d.cornerRadius *= sAvg;

@@ -66,6 +66,7 @@ struct PixelSurface
     uint strideBytes;
     bool isBgra;
     RasterClip clip;
+    bool premultipliedAlpha = false;
 
     bool valid() const @safe @nogc pure nothrow
     {
@@ -118,45 +119,135 @@ void blendPixelGamma(ubyte* dstPx, bool isBgra, ubyte r, ubyte g, ubyte b, ubyte
     const uint invA = 255u - sa;
     if (gRasterVectorSmoothing == VectorSmoothingMode.linearAA)
     {
+        const uint lr = srgbToLin12[r];
+        const uint lg = srgbToLin12[g];
+        const uint lb = srgbToLin12[b];
+
         if (isBgra)
         {
-            dstPx[0] = cast(ubyte) div255Fast(cast(uint) b * sa + dstPx[0] * invA + 127u);
-            dstPx[1] = cast(ubyte) div255Fast(cast(uint) g * sa + dstPx[1] * invA + 127u);
-            dstPx[2] = cast(ubyte) div255Fast(cast(uint) r * sa + dstPx[2] * invA + 127u);
+            const uint db = srgbToLin12[dstPx[0]];
+            const uint dg = srgbToLin12[dstPx[1]];
+            const uint dr = srgbToLin12[dstPx[2]];
+            dstPx[0] = lin12ToSrgb[div255Fast(lb * sa + db * invA + 127u)];
+            dstPx[1] = lin12ToSrgb[div255Fast(lg * sa + dg * invA + 127u)];
+            dstPx[2] = lin12ToSrgb[div255Fast(lr * sa + dr * invA + 127u)];
         }
         else
         {
-            dstPx[0] = cast(ubyte) div255Fast(cast(uint) r * sa + dstPx[0] * invA + 127u);
-            dstPx[1] = cast(ubyte) div255Fast(cast(uint) g * sa + dstPx[1] * invA + 127u);
-            dstPx[2] = cast(ubyte) div255Fast(cast(uint) b * sa + dstPx[2] * invA + 127u);
+            const uint dr = srgbToLin12[dstPx[0]];
+            const uint dg = srgbToLin12[dstPx[1]];
+            const uint db = srgbToLin12[dstPx[2]];
+            dstPx[0] = lin12ToSrgb[div255Fast(lr * sa + dr * invA + 127u)];
+            dstPx[1] = lin12ToSrgb[div255Fast(lg * sa + dg * invA + 127u)];
+            dstPx[2] = lin12ToSrgb[div255Fast(lb * sa + db * invA + 127u)];
         }
         dstPx[3] = 255;
         return;
     }
 
-    const uint lr = srgbToLin12[r];
-    const uint lg = srgbToLin12[g];
-    const uint lb = srgbToLin12[b];
-
+    // srgbAA (default): perceptual sRGB byte blend matching D2D / Skia / ClearType defaults.
     if (isBgra)
     {
-        const uint db = srgbToLin12[dstPx[0]];
-        const uint dg = srgbToLin12[dstPx[1]];
-        const uint dr = srgbToLin12[dstPx[2]];
-        dstPx[0] = lin12ToSrgb[div255Fast(lb * sa + db * invA + 127u)];
-        dstPx[1] = lin12ToSrgb[div255Fast(lg * sa + dg * invA + 127u)];
-        dstPx[2] = lin12ToSrgb[div255Fast(lr * sa + dr * invA + 127u)];
+        dstPx[0] = cast(ubyte) div255Fast(cast(uint) b * sa + dstPx[0] * invA + 127u);
+        dstPx[1] = cast(ubyte) div255Fast(cast(uint) g * sa + dstPx[1] * invA + 127u);
+        dstPx[2] = cast(ubyte) div255Fast(cast(uint) r * sa + dstPx[2] * invA + 127u);
     }
     else
     {
-        const uint dr = srgbToLin12[dstPx[0]];
-        const uint dg = srgbToLin12[dstPx[1]];
-        const uint db = srgbToLin12[dstPx[2]];
-        dstPx[0] = lin12ToSrgb[div255Fast(lr * sa + dr * invA + 127u)];
-        dstPx[1] = lin12ToSrgb[div255Fast(lg * sa + dg * invA + 127u)];
-        dstPx[2] = lin12ToSrgb[div255Fast(lb * sa + db * invA + 127u)];
+        dstPx[0] = cast(ubyte) div255Fast(cast(uint) r * sa + dstPx[0] * invA + 127u);
+        dstPx[1] = cast(ubyte) div255Fast(cast(uint) g * sa + dstPx[1] * invA + 127u);
+        dstPx[2] = cast(ubyte) div255Fast(cast(uint) b * sa + dstPx[2] * invA + 127u);
     }
     dstPx[3] = 255;
+}
+
+/// Blend one unpremultiplied sRGB pixel `(r, g, b, a)` onto a premultiplied-alpha destination pixel
+/// using Porter-Duff `src-over`.
+pragma(inline, true)
+void blendPixelPremul(ubyte* dstPx, bool isBgra, ubyte r, ubyte g, ubyte b, ubyte a) @trusted @nogc nothrow
+{
+    if (a == 0)
+        return;
+    if (gRasterVectorSmoothing == VectorSmoothingMode.crisp)
+    {
+        if (a < 128)
+            return;
+        a = 255;
+    }
+    if (a == 255)
+    {
+        if (isBgra)
+        {
+            dstPx[0] = b;
+            dstPx[1] = g;
+            dstPx[2] = r;
+        }
+        else
+        {
+            dstPx[0] = r;
+            dstPx[1] = g;
+            dstPx[2] = b;
+        }
+        dstPx[3] = 255;
+        return;
+    }
+
+    const uint sa = a;
+    const uint invA = 255u - sa;
+    const uint da = dstPx[3];
+    const uint outA = sa + div255Fast(da * invA + 127u);
+
+    const uint srcC0 = isBgra ? b : r;
+    const uint srcC1 = g;
+    const uint srcC2 = isBgra ? r : b;
+
+    if (gRasterVectorSmoothing == VectorSmoothingMode.linearAA && da > 0)
+    {
+        // Proper linear-light premultiplied Porter-Duff over on sRGB-encoded premultiplied buffers:
+        // unpremultiply dst -> linear -> blend -> sRGB -> re-premultiply by outA.
+        const float daF = da / 255.0f;
+        const float saF = sa / 255.0f;
+        const float invSaF = 1.0f - saF;
+        const float outAF = saF + daF * invSaF;
+        if (outAF <= 1e-6f)
+            return;
+
+        ubyte blendChanPremulLinear(ubyte dstPm, ubyte srcStraight) @safe @nogc pure nothrow
+        {
+            const uint dstStraightByte = cast(ubyte) min(255u, cast(uint)(dstPm * 255.0f / da + 0.5f));
+            const float linDst = srgbToLin12[dstStraightByte] / 4095.0f;
+            const float linSrc = srgbToLin12[srcStraight] / 4095.0f;
+            const float linOutStraight = (linSrc * saF + linDst * daF * invSaF) / outAF;
+            const int lutIdx = cast(int) clamp(linOutStraight * 4095.0f + 0.5f, 0.0f, 4095.0f);
+            const ubyte srgbStraight = lin12ToSrgb[lutIdx];
+            const uint pm = cast(uint)(srgbStraight * outAF + 0.5f);
+            return cast(ubyte) min(min(255u, cast(uint)(outAF * 255.0f + 0.5f)), pm);
+        }
+
+        dstPx[0] = blendChanPremulLinear(dstPx[0], cast(ubyte) srcC0);
+        dstPx[1] = blendChanPremulLinear(dstPx[1], cast(ubyte) srcC1);
+        dstPx[2] = blendChanPremulLinear(dstPx[2], cast(ubyte) srcC2);
+        dstPx[3] = cast(ubyte) min(255u, cast(uint)(outAF * 255.0f + 0.5f));
+        return;
+    }
+
+    const uint clampedA = min(255u, outA);
+    const uint out0 = div255Fast(srcC0 * sa + 127u) + div255Fast(cast(uint) dstPx[0] * invA + 127u);
+    const uint out1 = div255Fast(srcC1 * sa + 127u) + div255Fast(cast(uint) dstPx[1] * invA + 127u);
+    const uint out2 = div255Fast(srcC2 * sa + 127u) + div255Fast(cast(uint) dstPx[2] * invA + 127u);
+    dstPx[0] = cast(ubyte) min(clampedA, out0);
+    dstPx[1] = cast(ubyte) min(clampedA, out1);
+    dstPx[2] = cast(ubyte) min(clampedA, out2);
+    dstPx[3] = cast(ubyte) clampedA;
+}
+
+pragma(inline, true)
+void blendPixelSurface(ref PixelSurface surf, ubyte* dstPx, ubyte r, ubyte g, ubyte b, ubyte a) @trusted @nogc nothrow
+{
+    if (surf.premultipliedAlpha)
+        blendPixelPremul(dstPx, surf.isBgra, r, g, b, a);
+    else
+        blendPixelGamma(dstPx, surf.isBgra, r, g, b, a);
 }
 
 /// Fill `[x0 .. x1)` on row `y` with a solid RGBA color (clipped to `surf.clip`).
@@ -164,6 +255,12 @@ void fillSolidSpan(ref PixelSurface surf, int y, int x0, int x1, ubyte r, ubyte 
 {
     if (!surf.valid || a == 0 || y < surf.clip.y0 || y >= surf.clip.y1)
         return;
+    if (gRasterVectorSmoothing == VectorSmoothingMode.crisp)
+    {
+        if (a < 128)
+            return;
+        a = 255;
+    }
     const int lx0 = max(x0, surf.clip.x0);
     const int lx1 = min(x1, surf.clip.x1);
     if (lx0 >= lx1)
@@ -185,34 +282,82 @@ void fillSolidSpan(ref PixelSurface surf, int y, int x0, int x1, ubyte r, ubyte 
         return;
     }
 
-    const uint sa = a;
-    const uint invA = 255u - sa;
-    const uint sR = srgbToLin12[r] * sa + 127u;
-    const uint sG = srgbToLin12[g] * sa + 127u;
-    const uint sB = srgbToLin12[b] * sa + 127u;
     ubyte* p = row + cast(size_t) lx0 * 4;
     const size_t count = cast(size_t)(lx1 - lx0);
-    if (surf.isBgra)
+    if (surf.premultipliedAlpha)
     {
+        const uint sa = a;
+        const uint invA = 255u - sa;
+        const uint c0 = surf.isBgra ? b : r;
+        const uint c1 = g;
+        const uint c2 = surf.isBgra ? r : b;
+        if (gRasterVectorSmoothing == VectorSmoothingMode.linearAA)
+        {
+            foreach (_; 0 .. count)
+            {
+                blendPixelPremul(p, surf.isBgra, r, g, b, a);
+                p += 4;
+            }
+            return;
+        }
+        const uint p0 = div255Fast(c0 * sa + 127u);
+        const uint p1 = div255Fast(c1 * sa + 127u);
+        const uint p2 = div255Fast(c2 * sa + 127u);
         foreach (_; 0 .. count)
         {
-            p[0] = lin12ToSrgb[(sB + srgbToLin12[p[0]] * invA) / 255u];
-            p[1] = lin12ToSrgb[(sG + srgbToLin12[p[1]] * invA) / 255u];
-            p[2] = lin12ToSrgb[(sR + srgbToLin12[p[2]] * invA) / 255u];
-            p[3] = 255;
+            const uint outA = min(255u, sa + div255Fast(cast(uint) p[3] * invA + 127u));
+            p[0] = cast(ubyte) min(outA, p0 + div255Fast(cast(uint) p[0] * invA + 127u));
+            p[1] = cast(ubyte) min(outA, p1 + div255Fast(cast(uint) p[1] * invA + 127u));
+            p[2] = cast(ubyte) min(outA, p2 + div255Fast(cast(uint) p[2] * invA + 127u));
+            p[3] = cast(ubyte) outA;
             p += 4;
         }
+        return;
     }
-    else
+
+    const uint sa = a;
+    const uint invA = 255u - sa;
+    if (gRasterVectorSmoothing == VectorSmoothingMode.linearAA)
     {
-        foreach (_; 0 .. count)
+        const uint sR = srgbToLin12[r] * sa + 127u;
+        const uint sG = srgbToLin12[g] * sa + 127u;
+        const uint sB = srgbToLin12[b] * sa + 127u;
+        if (surf.isBgra)
         {
-            p[0] = lin12ToSrgb[(sR + srgbToLin12[p[0]] * invA) / 255u];
-            p[1] = lin12ToSrgb[(sG + srgbToLin12[p[1]] * invA) / 255u];
-            p[2] = lin12ToSrgb[(sB + srgbToLin12[p[2]] * invA) / 255u];
-            p[3] = 255;
-            p += 4;
+            foreach (_; 0 .. count)
+            {
+                p[0] = lin12ToSrgb[div255Fast(sB + srgbToLin12[p[0]] * invA)];
+                p[1] = lin12ToSrgb[div255Fast(sG + srgbToLin12[p[1]] * invA)];
+                p[2] = lin12ToSrgb[div255Fast(sR + srgbToLin12[p[2]] * invA)];
+                p[3] = 255;
+                p += 4;
+            }
         }
+        else
+        {
+            foreach (_; 0 .. count)
+            {
+                p[0] = lin12ToSrgb[div255Fast(sR + srgbToLin12[p[0]] * invA)];
+                p[1] = lin12ToSrgb[div255Fast(sG + srgbToLin12[p[1]] * invA)];
+                p[2] = lin12ToSrgb[div255Fast(sB + srgbToLin12[p[2]] * invA)];
+                p[3] = 255;
+                p += 4;
+            }
+        }
+        return;
+    }
+
+    // srgbAA (default): perceptual byte blend matching blendPixelGamma.
+    const uint sC0 = (surf.isBgra ? cast(uint) b : cast(uint) r) * sa + 127u;
+    const uint sC1 = cast(uint) g * sa + 127u;
+    const uint sC2 = (surf.isBgra ? cast(uint) r : cast(uint) b) * sa + 127u;
+    foreach (_; 0 .. count)
+    {
+        p[0] = cast(ubyte) div255Fast(sC0 + p[0] * invA);
+        p[1] = cast(ubyte) div255Fast(sC1 + p[1] * invA);
+        p[2] = cast(ubyte) div255Fast(sC2 + p[2] * invA);
+        p[3] = 255;
+        p += 4;
     }
 }
 
@@ -220,9 +365,16 @@ void clearSurface(ref PixelSurface surf, ubyte r, ubyte g, ubyte b, ubyte a = 25
 {
     if (!surf.valid)
         return;
-    const ubyte c0 = surf.isBgra ? b : r;
-    const ubyte c1 = g;
-    const ubyte c2 = surf.isBgra ? r : b;
+    ubyte pr = r, pg = g, pb = b;
+    if (surf.premultipliedAlpha && a < 255)
+    {
+        pr = cast(ubyte) div255Fast(cast(uint) r * a + 127u);
+        pg = cast(ubyte) div255Fast(cast(uint) g * a + 127u);
+        pb = cast(ubyte) div255Fast(cast(uint) b * a + 127u);
+    }
+    const ubyte c0 = surf.isBgra ? pb : pr;
+    const ubyte c1 = pg;
+    const ubyte c2 = surf.isBgra ? pr : pb;
     const uint packed = cast(uint) c0 | (cast(uint) c1 << 8) | (cast(uint) c2 << 16) | (cast(uint) a << 24);
     foreach (y; 0 .. surf.height)
     {
@@ -230,6 +382,31 @@ void clearSurface(ref PixelSurface surf, ubyte r, ubyte g, ubyte b, ubyte a = 25
         foreach (x; 0 .. surf.width)
             p32[x] = packed;
     }
+}
+
+/// Fill an axis-aligned rectangle with a linear gradient `(r0..a0) -> (r1..a1)` at `angleDeg`.
+void fillLinearGradientRectRaster(ref PixelSurface surf, float fx, float fy, float fw, float fh,
+    ubyte r0, ubyte g0, ubyte b0, ubyte a0,
+    ubyte r1, ubyte g1, ubyte b1, ubyte a1, float angleDeg = 90f) @trusted @nogc nothrow
+{
+    fillRoundedRectRaster(surf, fx, fy, fw, fh, 0f, r0, g0, b0, a0, true, r1, g1, b1, a1, angleDeg);
+}
+
+/// Fill a rounded rectangle with a linear gradient `(r0..a0) -> (r1..a1)` at `angleDeg`.
+void fillLinearGradientRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw, float fh, float radius,
+    ubyte r0, ubyte g0, ubyte b0, ubyte a0,
+    ubyte r1, ubyte g1, ubyte b1, ubyte a1, float angleDeg = 90f) @trusted @nogc nothrow
+{
+    fillRoundedRectRaster(surf, fx, fy, fw, fh, radius, r0, g0, b0, a0, true, r1, g1, b1, a1, angleDeg);
+}
+
+/// Stroke a rounded rectangle with a linear gradient `(r0..a0) -> (r1..a1)` at `angleDeg`.
+void strokeLinearGradientRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw, float fh,
+    float radius, float strokeW,
+    ubyte r0, ubyte g0, ubyte b0, ubyte a0,
+    ubyte r1, ubyte g1, ubyte b1, ubyte a1, float angleDeg = 90f) @trusted @nogc nothrow
+{
+    strokeRoundedRectRaster(surf, fx, fy, fw, fh, radius, strokeW, r0, g0, b0, a0, true, r1, g1, b1, a1, angleDeg);
 }
 
 void fillRectRaster(ref PixelSurface surf, float fx, float fy, float fw, float fh,
@@ -311,7 +488,7 @@ void fillRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw, 
                     const float cov = clamp(0.5f - d, 0.0f, 1.0f);
                     const ubyte ea = cast(ubyte)(a0 * cov + 0.5f);
                     if (ea)
-                        blendPixelGamma(surf.ptr + cast(size_t) y * surf.strideBytes + x * 4, surf.isBgra, r0, g0, b0, ea);
+                        blendPixelSurface(surf, surf.ptr + cast(size_t) y * surf.strideBytes + x * 4, r0, g0, b0, ea);
                 }
             }
             fillSolidSpan(surf, y, solidX0, solidX1, r0, g0, b0, a0);
@@ -323,7 +500,7 @@ void fillRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw, 
                     const float cov = clamp(0.5f - d, 0.0f, 1.0f);
                     const ubyte ea = cast(ubyte)(a0 * cov + 0.5f);
                     if (ea)
-                        blendPixelGamma(surf.ptr + cast(size_t) y * surf.strideBytes + x * 4, surf.isBgra, r0, g0, b0, ea);
+                        blendPixelSurface(surf, surf.ptr + cast(size_t) y * surf.strideBytes + x * 4, r0, g0, b0, ea);
                 }
             }
             continue;
@@ -341,7 +518,7 @@ void fillRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw, 
             {
                 const ubyte ea = cast(ubyte)(a0 * cov + 0.5f);
                 if (ea)
-                    blendPixelGamma(row + x * 4, surf.isBgra, r0, g0, b0, ea);
+                    blendPixelSurface(surf, row + x * 4, r0, g0, b0, ea);
             }
             else
             {
@@ -352,7 +529,7 @@ void fillRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw, 
                 const ubyte cb = cast(ubyte)(b0 + (b1 - b0) * t + 0.5f);
                 const ubyte ca = cast(ubyte)((a0 + (a1 - a0) * t) * cov + 0.5f);
                 if (ca)
-                    blendPixelGamma(row + x * 4, surf.isBgra, cr, cg, cb, ca);
+                    blendPixelSurface(surf, row + x * 4, cr, cg, cb, ca);
             }
         }
     }
@@ -413,7 +590,7 @@ void strokeRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw
                 {
                     const ubyte ea = cast(ubyte)(a0 * cov + 0.5f);
                     if (ea)
-                        blendPixelGamma(row + x * 4, surf.isBgra, r0, g0, b0, ea);
+                        blendPixelSurface(surf, row + x * 4, r0, g0, b0, ea);
                 }
                 else
                 {
@@ -424,7 +601,7 @@ void strokeRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw
                     const ubyte cb = cast(ubyte)(b0 + (b1 - b0) * t + 0.5f);
                     const ubyte ca = cast(ubyte)((a0 + (a1 - a0) * t) * cov + 0.5f);
                     if (ca)
-                        blendPixelGamma(row + x * 4, surf.isBgra, cr, cg, cb, ca);
+                        blendPixelSurface(surf, row + x * 4, cr, cg, cb, ca);
                 }
             }
             x++;
@@ -459,7 +636,7 @@ void fillCircleRaster(ref PixelSurface surf, float cx, float cy, float radius,
                 continue;
             if (d2 <= rInner2)
             {
-                blendPixelGamma(row + x * 4, surf.isBgra, r, g, b, a);
+                blendPixelSurface(surf, row + x * 4, r, g, b, a);
             }
             else
             {
@@ -467,7 +644,7 @@ void fillCircleRaster(ref PixelSurface surf, float cx, float cy, float radius,
                 const float cov = clamp(rOuter - dist, 0.0f, 1.0f);
                 const ubyte ea = cast(ubyte)(a * cov + 0.5f);
                 if (ea)
-                    blendPixelGamma(row + x * 4, surf.isBgra, r, g, b, ea);
+                    blendPixelSurface(surf, row + x * 4, r, g, b, ea);
             }
         }
     }
@@ -504,7 +681,7 @@ void strokeCircleRaster(ref PixelSurface surf, float cx, float cy, float radius,
                 const float cov = clamp((halfT + 0.5f) - d, 0.0f, 1.0f);
                 const ubyte ea = cast(ubyte)(a * cov + 0.5f);
                 if (ea)
-                    blendPixelGamma(row + x * 4, surf.isBgra, r, g, b, ea);
+                    blendPixelSurface(surf, row + x * 4, r, g, b, ea);
             }
         }
     }
@@ -554,7 +731,7 @@ void strokeLineRaster(ref PixelSurface surf, float x0, float y0, float x1, float
             const float cov = clamp((halfW + 0.5f) - sqrt(d2), 0.0f, 1.0f);
             const ubyte ea = cast(ubyte)(a * cov + 0.5f);
             if (ea)
-                blendPixelGamma(row + x * 4, surf.isBgra, r, g, b, ea);
+                blendPixelSurface(surf, row + x * 4, r, g, b, ea);
         }
     }
 }
@@ -755,7 +932,7 @@ struct RasterPath
                     {
                         const ubyte ea = cast(ubyte)((cast(uint) a * cov + 127u) / 255u);
                         if (ea)
-                            blendPixelGamma(row + (x0 + off) * 4, surf.isBgra, r, g, b, ea);
+                            blendPixelSurface(surf, row + (x0 + off) * 4, r, g, b, ea);
                     }
                 }
             }
@@ -808,7 +985,7 @@ struct RasterPath
                         wind += cross[ci].dir;
                     }
                     if (wind != 0)
-                        blendPixelGamma(row + px * 4, surf.isBgra, r, g, b, a);
+                        blendPixelSurface(surf, row + px * 4, r, g, b, a);
                 }
             }
         }
@@ -1084,9 +1261,9 @@ void blitImageSurface(ref PixelSurface surf, float x, float y, float dstW, float
                         if (sa != 0)
                         {
                             if (surf.isBgra)
-                                blendPixelGamma(dRow + px * 4, true, sPx[2], sPx[1], sPx[0], cast(ubyte) sa);
+                                blendPixelSurface(surf, dRow + px * 4, sPx[2], sPx[1], sPx[0], cast(ubyte) sa);
                             else
-                                blendPixelGamma(dRow + px * 4, false, sPx[0], sPx[1], sPx[2], cast(ubyte) sa);
+                                blendPixelSurface(surf, dRow + px * 4, sPx[0], sPx[1], sPx[2], cast(ubyte) sa);
                         }
                         if (++sx >= cast(int) tw)
                             sx = 0;
@@ -1125,9 +1302,9 @@ void blitImageSurface(ref PixelSurface surf, float x, float y, float dstW, float
                     if (sa != 0)
                     {
                         if (surf.isBgra)
-                            blendPixelGamma(dRow + px * 4, true, sPx[2], sPx[1], sPx[0], cast(ubyte) sa);
+                            blendPixelSurface(surf, dRow + px * 4, sPx[2], sPx[1], sPx[0], cast(ubyte) sa);
                         else
-                            blendPixelGamma(dRow + px * 4, false, sPx[0], sPx[1], sPx[2], cast(ubyte) sa);
+                            blendPixelSurface(surf, dRow + px * 4, sPx[0], sPx[1], sPx[2], cast(ubyte) sa);
                     }
                     if (++m >= period)
                         m = 0;
@@ -1164,9 +1341,9 @@ void blitImageSurface(ref PixelSurface surf, float x, float y, float dstW, float
                     if (sa == 0)
                         continue;
                     if (surf.isBgra)
-                        blendPixelGamma(dRow + px * 4, true, sPx[2], sPx[1], sPx[0], cast(ubyte) sa);
+                        blendPixelSurface(surf, dRow + px * 4, sPx[2], sPx[1], sPx[0], cast(ubyte) sa);
                     else
-                        blendPixelGamma(dRow + px * 4, false, sPx[0], sPx[1], sPx[2], cast(ubyte) sa);
+                        blendPixelSurface(surf, dRow + px * 4, sPx[0], sPx[1], sPx[2], cast(ubyte) sa);
                 }
             }
         }
@@ -1202,7 +1379,7 @@ void blitNativeSprite(ref PixelSurface surf, int dstX, int dstY, const ref Vecto
             const ubyte r = sameOrder ? (surf.isBgra ? sPx[2] : sPx[0]) : (sprite.isBgra ? sPx[2] : sPx[0]);
             const ubyte g = sPx[1];
             const ubyte b = sameOrder ? (surf.isBgra ? sPx[0] : sPx[2]) : (sprite.isBgra ? sPx[0] : sPx[2]);
-            blendPixelGamma(dRow + px * 4, surf.isBgra, r, g, b, sa);
+            blendPixelSurface(surf, dRow + px * 4, r, g, b, sa);
         }
     }
 }
@@ -1247,4 +1424,50 @@ unittest
     const size_t pA = (24 * 64 + 20) * 4;
     const size_t pB = (24 * 64 + 36) * 4;
     assert(buf[pA + 0] == buf[pB + 0] && buf[pA + 1] == buf[pB + 1]);
+
+    // Alpha/gamma regression: srgbAA blends in sRGB space; linearAA blends in linear light.
+    const auto prevMode = rasterVectorSmoothing();
+    scope (exit)
+        setRasterVectorSmoothing(prevMode);
+
+    ubyte[4] pxSrgb = [0, 0, 0, 255];
+    setRasterVectorSmoothing(VectorSmoothingMode.srgbAA);
+    blendPixelGamma(pxSrgb.ptr, false, 255, 255, 255, 128);
+    assert(pxSrgb[0] >= 127 && pxSrgb[0] <= 129, "srgbAA white@128 over black should be ~128");
+
+    ubyte[4] spanBuf = [0, 0, 0, 255];
+    PixelSurface spanSurf = PixelSurface(spanBuf.ptr, 1, 1, 4, false);
+    spanSurf.resetClip();
+    fillSolidSpan(spanSurf, 0, 0, 1, 255, 255, 255, 128);
+    assert(spanBuf[0] == pxSrgb[0], "fillSolidSpan must match blendPixelGamma in srgbAA mode");
+
+    ubyte[4] pxLin = [0, 0, 0, 255];
+    setRasterVectorSmoothing(VectorSmoothingMode.linearAA);
+    blendPixelGamma(pxLin.ptr, false, 255, 255, 255, 128);
+    assert(pxLin[0] >= 185 && pxLin[0] <= 190, "linearAA white@128 over black should be ~188");
+
+    ubyte[4] spanLinBuf = [0, 0, 0, 255];
+    PixelSurface spanLinSurf = PixelSurface(spanLinBuf.ptr, 1, 1, 4, false);
+    spanLinSurf.resetClip();
+    fillSolidSpan(spanLinSurf, 0, 0, 1, 255, 255, 255, 128);
+    assert(spanLinBuf[0] == pxLin[0], "fillSolidSpan must match blendPixelGamma in linearAA mode");
+
+    // Premultiplied Porter-Duff composition preserves partial alpha and premultiplies clearSurface.
+    setRasterVectorSmoothing(VectorSmoothingMode.srgbAA);
+    ubyte[4] pmBuf;
+    PixelSurface pmSurf = PixelSurface(pmBuf.ptr, 1, 1, 4, true, RasterClip(0, 0, 1, 1), true);
+    clearSurface(pmSurf, 200, 100, 50, 128);
+    assert(pmBuf[3] == 128);
+    assert(pmBuf[2] >= 99 && pmBuf[2] <= 102); // R premultiplied (~100)
+    blendPixelPremul(pmBuf.ptr, true, 255, 255, 255, 128);
+    // outA = 128 + 128 * 127 / 255 = 192
+    assert(pmBuf[3] >= 191 && pmBuf[3] <= 193);
+    assert(pmBuf[0] <= pmBuf[3] && pmBuf[1] <= pmBuf[3] && pmBuf[2] <= pmBuf[3]);
+
+    // linearAA premultiplied invariant: dst=(0,0,0,1), src=(255,255,255,128) must keep c <= a.
+    setRasterVectorSmoothing(VectorSmoothingMode.linearAA);
+    ubyte[4] linPm = [0, 0, 0, 1];
+    blendPixelPremul(linPm.ptr, false, 255, 255, 255, 128);
+    assert(linPm[3] >= 127 && linPm[3] <= 129);
+    assert(linPm[0] <= linPm[3] && linPm[1] <= linPm[3] && linPm[2] <= linPm[3]);
 }

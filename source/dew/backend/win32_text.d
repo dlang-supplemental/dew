@@ -30,6 +30,7 @@ version (Windows)
     private enum int StringFormatFlagsNoWrap = 0x00001000;
     private enum int StringFormatFlagsNoClip = 0x00004000;
     private enum int CombineModeReplace = 0;
+    private enum int PixelFormat32bppPARGB = 0x000E200B;
 
     private struct GdiplusStartupInput
     {
@@ -69,6 +70,9 @@ version (Windows)
         alias FnGdipGetStringFormatFlags = int function(void*, int*);
         alias FnGdipSetStringFormatFlags = int function(void*, int);
         alias FnGdipDrawString = int function(void*, const(wchar)*, int, void*, const(GpRectF)*, void*, void*);
+        alias FnGdipCreateBitmapFromScan0 = int function(int, int, int, int, ubyte*, void**);
+        alias FnGdipGetImageGraphicsContext = int function(void*, void**);
+        alias FnGdipDisposeImage = int function(void*);
     }
 
     private struct GdipApi
@@ -101,6 +105,9 @@ version (Windows)
         FnGdipGetStringFormatFlags getStringFormatFlags;
         FnGdipSetStringFormatFlags setStringFormatFlags;
         FnGdipDrawString drawString;
+        FnGdipCreateBitmapFromScan0 createBitmapFromScan0;
+        FnGdipGetImageGraphicsContext getImageGraphicsContext;
+        FnGdipDisposeImage disposeImage;
     }
 
     private struct FontCacheKey
@@ -157,6 +164,9 @@ version (Windows)
         gGdip.getStringFormatFlags = loadSym!FnGdipGetStringFormatFlags("GdipGetStringFormatFlags");
         gGdip.setStringFormatFlags = loadSym!FnGdipSetStringFormatFlags("GdipSetStringFormatFlags");
         gGdip.drawString = loadSym!FnGdipDrawString("GdipDrawString");
+        gGdip.createBitmapFromScan0 = loadSym!FnGdipCreateBitmapFromScan0("GdipCreateBitmapFromScan0");
+        gGdip.getImageGraphicsContext = loadSym!FnGdipGetImageGraphicsContext("GdipGetImageGraphicsContext");
+        gGdip.disposeImage = loadSym!FnGdipDisposeImage("GdipDisposeImage");
 
         if (gGdip.startup is null || gGdip.createFromHDC is null || gGdip.deleteGraphics is null
             || gGdip.setTextRenderingHint is null || gGdip.createFontFamilyFromName is null
@@ -230,7 +240,14 @@ version (Windows)
                 return false;
             gGdip.hasPrivateFonts = true;
             gRegisteredFiles[key] = true;
-            // New fonts may satisfy previously missed families.
+            // Dispose cached GDI+ handles before clearing so registrations don't leak.
+            foreach (ref cf; gFontCache)
+            {
+                if (cf.font !is null && gGdip.deleteFont !is null)
+                    gGdip.deleteFont(cf.font);
+                if (cf.fontFamily !is null && gGdip.deleteFontFamily !is null)
+                    gGdip.deleteFontFamily(cf.fontFamily);
+            }
             gFontCache = null;
             return true;
         }
@@ -372,6 +389,78 @@ version (Windows)
             brush
         );
         return status == 0;
+    }
+
+    /// Draw UTF-16 text directly into a premultiplied-alpha BGRA32 buffer (for translucent DWM backdrops).
+    bool drawWin32AlphaTextW(
+        ubyte* bgraBits,
+        int bufW,
+        int bufH,
+        int strideBytes,
+        int x,
+        int y,
+        const(wchar)[] text,
+        int pixelHeight,
+        const(char)[] family,
+        bool bold,
+        ubyte r,
+        ubyte g,
+        ubyte b,
+        ubyte a = 255,
+        bool topAligned = false,
+        int clipX = 0,
+        int clipY = 0,
+        int clipW = 0,
+        int clipH = 0,
+    ) @trusted nothrow
+    {
+        if (bgraBits is null || bufW <= 0 || bufH <= 0 || strideBytes < bufW * 4 || (strideBytes & 3) != 0
+            || !text.length || pixelHeight <= 0 || a == 0 || !ensureGdip())
+            return false;
+        if (gGdip.createBitmapFromScan0 is null || gGdip.getImageGraphicsContext is null
+            || gGdip.disposeImage is null)
+            return false;
+
+        CachedFont cf = getOrCreateCachedFont(family, pixelHeight, bold);
+        if (!cf.valid || cf.font is null)
+            return false;
+
+        void* bitmap = null;
+        if (gGdip.createBitmapFromScan0(bufW, bufH, strideBytes, PixelFormat32bppPARGB, bgraBits, &bitmap) != 0
+            || bitmap is null)
+            return false;
+        scope (exit)
+            gGdip.disposeImage(bitmap);
+
+        void* graphics = null;
+        if (gGdip.getImageGraphicsContext(bitmap, &graphics) != 0 || graphics is null)
+            return false;
+        scope (exit)
+            gGdip.deleteGraphics(graphics);
+
+        // Use grayscale AA (never ClearType) so alpha stays accurate over transparent surfaces.
+        gGdip.setTextRenderingHint(graphics, TextRenderingHintAntiAlias);
+        if (clipW > 0 && clipH > 0 && gGdip.setClipRectI !is null)
+            gGdip.setClipRectI(graphics, clipX, clipY, clipW, clipH, CombineModeReplace);
+
+        const uint argb = (cast(uint) a << 24) | (cast(uint) r << 16) | (cast(uint) g << 8) | cast(uint) b;
+        void* brush = null;
+        if (gGdip.createSolidFill(argb, &brush) != 0 || brush is null)
+            return false;
+        scope (exit)
+            gGdip.deleteBrush(brush);
+
+        const float drawY = topAligned ? cast(float) y : (cast(float) y - cf.ascentPx);
+        GpRectF rect = GpRectF(cast(float) x, drawY, 0.0f, 0.0f);
+        return gGdip.drawString(
+            graphics,
+            text.ptr,
+            cast(int) text.length,
+            cf.font,
+            &rect,
+            gGdip.stringFormat,
+            brush
+        ) == 0;
     }
 
     /// Draw UTF-8 text via GDI+ with smooth anti-aliasing / ClearTypeGridFit.
@@ -537,6 +626,32 @@ else
         ubyte g,
         ubyte b,
         bool clearType = true,
+        bool topAligned = false,
+        int clipX = 0,
+        int clipY = 0,
+        int clipW = 0,
+        int clipH = 0,
+    ) @trusted nothrow
+    {
+        return false;
+    }
+
+    /// Non-Windows stub.
+    bool drawWin32AlphaTextW(
+        ubyte* bgraBits,
+        int bufW,
+        int bufH,
+        int strideBytes,
+        int x,
+        int y,
+        const(wchar)[] text,
+        int pixelHeight,
+        const(char)[] family,
+        bool bold,
+        ubyte r,
+        ubyte g,
+        ubyte b,
+        ubyte a = 255,
         bool topAligned = false,
         int clipX = 0,
         int clipY = 0,

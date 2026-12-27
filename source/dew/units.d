@@ -137,6 +137,24 @@ struct Transform2D
         return t;
     }
 
+    static Transform2D rotate(float rad) @safe @nogc pure nothrow
+    {
+        Transform2D t;
+        t.rotateRad = rad;
+        return t;
+    }
+
+    static Transform2D composeTR(float tx, float ty, float rad, float sx = 1.0f, float sy = 1.0f) @safe @nogc pure nothrow
+    {
+        Transform2D t;
+        t.translateX = tx;
+        t.translateY = ty;
+        t.rotateRad = rad;
+        t.scaleX = sx;
+        t.scaleY = sy;
+        return t;
+    }
+
     bool isIdentity(float eps = 1e-4f) const @safe @nogc pure nothrow
     {
         import std.math : abs;

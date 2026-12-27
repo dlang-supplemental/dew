@@ -286,6 +286,12 @@ struct Widget
         return this;
     }
 
+    Widget opacity(float o) @safe @nogc nothrow
+    {
+        n.opacity = o < 0.0f ? 0.0f : (o > 1.0f ? 1.0f : o);
+        return this;
+    }
+
     Widget hitTestRole(HitTestRole role) @safe @nogc nothrow
     {
         n.hitRole = role;
