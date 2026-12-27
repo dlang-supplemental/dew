@@ -2,6 +2,7 @@
 module dew.display_list;
 
 import dew.scale;
+import dew.color : ColorF, ColorSpace, GamutMapping;
 import dew.render_policy;
 import dew.resample : ImageFit;
 import dew.units : Transform2D;
@@ -114,6 +115,12 @@ struct DrawCmd
     float imageTileScale = 1.0f;
     uint srcW, srcH;
     const(ubyte)[] pixels;
+    /// Per-command color space & gamut mapping tags (`inherit` resolves from app policy).
+    ColorSpace srcColorSpace = ColorSpace.inherit;
+    GamutMapping gamutMapping = GamutMapping.inherit;
+    bool hasWideColor = false;
+    ColorF wideColor;
+    ColorF wideColor2;
 }
 
 struct DisplayList
@@ -129,10 +136,18 @@ struct DisplayList
         float bx, by, bw, bh;
     }
 
+    private struct ColorContext
+    {
+        ColorSpace space = ColorSpace.inherit;
+        GamutMapping mapping = GamutMapping.inherit;
+    }
+
     private ActiveTransform[16] transformStack;
     private size_t transformDepth;
     private float[16] opacityStack;
     private size_t opacityDepth;
+    private ColorContext[16] colorContextStack;
+    private size_t colorContextDepth;
 
     void clear() @trusted nothrow
     {
@@ -140,6 +155,53 @@ struct DisplayList
         cmds.assumeSafeAppend();
         transformDepth = 0;
         opacityDepth = 0;
+        colorContextDepth = 0;
+    }
+
+    void pushColorContext(ColorSpace space, GamutMapping mapping = GamutMapping.inherit) @safe @nogc nothrow
+    {
+        if (colorContextDepth >= colorContextStack.length)
+            return;
+        const prev = colorContextDepth == 0 ? ColorContext.init : colorContextStack[colorContextDepth - 1];
+        ColorContext next;
+        next.space = space != ColorSpace.inherit ? space : prev.space;
+        next.mapping = mapping != GamutMapping.inherit ? mapping : prev.mapping;
+        colorContextStack[colorContextDepth++] = next;
+    }
+
+    void popColorContext() @safe @nogc nothrow
+    {
+        if (colorContextDepth > 0)
+            colorContextDepth--;
+    }
+
+    ColorSpace currentColorSpace() const @safe @nogc pure nothrow
+    {
+        return colorContextDepth == 0 ? ColorSpace.inherit : colorContextStack[colorContextDepth - 1].space;
+    }
+
+    GamutMapping currentGamutMapping() const @safe @nogc pure nothrow
+    {
+        return colorContextDepth == 0 ? GamutMapping.inherit : colorContextStack[colorContextDepth - 1].mapping;
+    }
+
+    private void stampColorContext(ref DrawCmd d) const @safe @nogc pure nothrow
+    {
+        if (d.srcColorSpace == ColorSpace.inherit)
+            d.srcColorSpace = currentColorSpace();
+        if (d.gamutMapping == GamutMapping.inherit)
+            d.gamutMapping = currentGamutMapping();
+    }
+
+    private ColorF applyOpacityF(ColorF c) const @safe @nogc pure nothrow
+    {
+        if (opacityDepth == 0)
+            return c;
+        const float o = opacityStack[opacityDepth - 1];
+        if (o >= 0.999f)
+            return c;
+        c.a = c.a * o;
+        return c;
     }
 
     void pushOpacity(float o) @safe @nogc nothrow
@@ -232,6 +294,24 @@ struct DisplayList
         d.w = w * xformScaleX();
         d.h = h * xformScaleY();
         d.color = applyOpacity(c);
+        stampColorContext(d);
+        cmds ~= d;
+    }
+
+    void fillRectWide(float x, float y, float w, float h, ColorF c) @safe nothrow
+    {
+        xformPt(x, y);
+        DrawCmd d;
+        d.op = DrawOp.FillRect;
+        d.x = x;
+        d.y = y;
+        d.w = w * xformScaleX();
+        d.h = h * xformScaleY();
+        d.wideColor = applyOpacityF(c);
+        d.color = d.wideColor.toRgba8Clamped();
+        d.hasWideColor = true;
+        d.srcColorSpace = d.wideColor.space;
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -247,6 +327,26 @@ struct DisplayList
         d.color = applyOpacity(c);
         d.param = width * xformScale();
         d.cornerRadius = cornerRadius * xformScale();
+        stampColorContext(d);
+        cmds ~= d;
+    }
+
+    void strokeRectWide(float x, float y, float w, float h, ColorF c, float width = 1, float cornerRadius = 0) @safe nothrow
+    {
+        xformPt(x, y);
+        DrawCmd d;
+        d.op = DrawOp.StrokeRect;
+        d.x = x;
+        d.y = y;
+        d.w = w * xformScaleX();
+        d.h = h * xformScaleY();
+        d.wideColor = applyOpacityF(c);
+        d.color = d.wideColor.toRgba8Clamped();
+        d.hasWideColor = true;
+        d.srcColorSpace = d.wideColor.space;
+        d.param = width * xformScale();
+        d.cornerRadius = cornerRadius * xformScale();
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -271,6 +371,7 @@ struct DisplayList
         d.hasGradient = true;
         d.param = width * xformScale();
         d.cornerRadius = cornerRadius * xformScale();
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -289,6 +390,30 @@ struct DisplayList
         d.color2 = applyOpacity(to);
         d.gradAngleDeg = angleDeg;
         d.hasGradient = true;
+        stampColorContext(d);
+        cmds ~= d;
+    }
+
+    void fillGradientRoundedRectWide(float x, float y, float w, float h, float radius,
+        ColorF from, ColorF to, float angleDeg = 90f) @safe nothrow
+    {
+        xformPt(x, y);
+        DrawCmd d;
+        d.op = DrawOp.FillRoundedRect;
+        d.x = x;
+        d.y = y;
+        d.w = w * xformScaleX();
+        d.h = h * xformScaleY();
+        d.param = radius * xformScale();
+        d.wideColor = applyOpacityF(from);
+        d.wideColor2 = applyOpacityF(to);
+        d.color = d.wideColor.toRgba8Clamped();
+        d.color2 = d.wideColor2.toRgba8Clamped();
+        d.hasWideColor = true;
+        d.srcColorSpace = d.wideColor.space;
+        d.gradAngleDeg = angleDeg;
+        d.hasGradient = true;
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -341,6 +466,25 @@ struct DisplayList
         d.h = h * xformScaleY();
         d.param = radius * xformScale();
         d.color = applyOpacity(c);
+        stampColorContext(d);
+        cmds ~= d;
+    }
+
+    void fillRoundedRectWide(float x, float y, float w, float h, float radius, ColorF c) @safe nothrow
+    {
+        xformPt(x, y);
+        DrawCmd d;
+        d.op = DrawOp.FillRoundedRect;
+        d.x = x;
+        d.y = y;
+        d.w = w * xformScaleX();
+        d.h = h * xformScaleY();
+        d.param = radius * xformScale();
+        d.wideColor = applyOpacityF(c);
+        d.color = d.wideColor.toRgba8Clamped();
+        d.hasWideColor = true;
+        d.srcColorSpace = d.wideColor.space;
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -430,6 +574,7 @@ struct DisplayList
         d.y = cy;
         d.param = radius * xformScale();
         d.color = applyOpacity(c);
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -443,6 +588,7 @@ struct DisplayList
         d.w = radius * xformScale();
         d.param = strokeW * xformScale();
         d.color = applyOpacity(c);
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -458,6 +604,7 @@ struct DisplayList
         d.h = y2;
         d.param = strokeW * xformScale();
         d.color = applyOpacity(c);
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -474,6 +621,7 @@ struct DisplayList
         d.text = text;
         d.fontFamily = fontFamily;
         d.color = applyOpacity(c);
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -564,6 +712,7 @@ struct DisplayList
         DrawCmd d;
         d.op = DrawOp.PathFill;
         d.color = applyOpacity(c);
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -574,6 +723,7 @@ struct DisplayList
         d.param = width * xformScale();
         d.color = applyOpacity(c);
         d.roundCap = roundCap;
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -581,7 +731,8 @@ struct DisplayList
     void imageBlit(float x, float y, float dstW, float dstH,
         uint srcW, uint srcH, const(ubyte)[] pixels, float alpha = 1.0f,
         ImageFit fit = ImageFit.stretch, float alignX = 0.5f, float alignY = 0.5f,
-        float tileScale = 1.0f, float cornerRadius = 0.0f) @safe nothrow
+        float tileScale = 1.0f, float cornerRadius = 0.0f,
+        ColorSpace srcColorSpace = ColorSpace.inherit) @safe nothrow
     {
         xformPt(x, y);
         DrawCmd d;
@@ -599,6 +750,8 @@ struct DisplayList
         d.imageAlignY = alignY;
         d.imageTileScale = tileScale * xformScale();
         d.cornerRadius = cornerRadius * xformScale();
+        d.srcColorSpace = srcColorSpace;
+        stampColorContext(d);
         cmds ~= d;
     }
 
@@ -617,6 +770,7 @@ struct DisplayList
         d.c1x = frost;
         d.c1y = tintAlpha;
         d.color = applyOpacity(tint);
+        stampColorContext(d);
         cmds ~= d;
     }
     /// Multiply geometry into physical pixels using `scale` (no-op when identity).

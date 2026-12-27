@@ -8,6 +8,7 @@ import dew.input;
 public import dew.input : ClickHandler, ContextMenuHandler, PointerHandler, KeyHandler, TextInputHandler, WheelHandler,
     TouchCapability, PointerEvent, TextInputEvent, WheelEvent, CursorShape;
 public import dew.display_list : ColorRgba;
+public import dew.color : ColorF, ColorSpace, GamutMapping;
 public import dew.icon : IconGlyph;
 public import dew.resample : ImageFit;
 public import dew.background : Background, BackgroundLayer, BackgroundLayerKind;
@@ -92,6 +93,15 @@ struct Node
     Transform2D transform;
     /// Subtree opacity multiplier (`0.0` transparent .. `1.0` opaque).
     float opacity = 1.0f;
+    /// Per-element/subtree color space override (`inherit` uses parent or app policy).
+    ColorSpace colorSpace = ColorSpace.inherit;
+    /// Per-element/subtree gamut mapping override (`inherit` uses parent or app policy).
+    GamutMapping gamutMapping = GamutMapping.inherit;
+    /// Optional explicit color space tag for `meshPixels` (`ImageBlit`).
+    ColorSpace imageColorSpace = ColorSpace.inherit;
+    /// Optional wide-gamut background fill color.
+    bool hasWideBgColor;
+    ColorF wideBgColor;
     HitTestRole hitRole = HitTestRole.client;
     /// Optional anchor identifier for deep-linking & UI inspection.
     const(char)[] anchorId;

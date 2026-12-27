@@ -1,6 +1,8 @@
 /// 2D vector and font rendering policy types plus host OS ClearType/font-smoothing probing.
 module dew.render_policy;
 
+import dew.color : ColorManagementPolicy;
+
 /// Font rasterization / subpixel smoothing policy.
 enum FontSmoothingMode : ubyte
 {
@@ -25,6 +27,7 @@ struct RenderPolicy
 {
     FontSmoothingMode fontSmoothing = FontSmoothingMode.osDefault;
     VectorSmoothingMode vectorSmoothing = VectorSmoothingMode.osDefault;
+    ColorManagementPolicy color;
 }
 
 /// Host OS capabilities discovered at runtime.

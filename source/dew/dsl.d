@@ -292,6 +292,33 @@ struct Widget
         return this;
     }
 
+    Widget colorSpace(ColorSpace cs) @safe @nogc nothrow
+    {
+        n.colorSpace = cs;
+        return this;
+    }
+
+    Widget gamutMapping(GamutMapping gm) @safe @nogc nothrow
+    {
+        n.gamutMapping = gm;
+        return this;
+    }
+
+    Widget imageColorSpace(ColorSpace cs) @safe @nogc nothrow
+    {
+        n.imageColorSpace = cs;
+        return this;
+    }
+
+    Widget backgroundWide(ColorF c) @safe @nogc nothrow
+    {
+        n.hasWideBgColor = true;
+        n.wideBgColor = c;
+        n.fillBackground = true;
+        n.bgColor = c.toRgba8Clamped();
+        return this;
+    }
+
     Widget hitTestRole(HitTestRole role) @safe @nogc nothrow
     {
         n.hitRole = role;

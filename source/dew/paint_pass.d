@@ -2,6 +2,7 @@
 module dew.paint_pass;
 
 import dew.units : Overflow;
+import dew.color : ColorSpace, GamutMapping;
 import dew.node;
 import dew.background : paintBackground;
 import dew.display_list;
@@ -57,6 +58,9 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
     const hasTransform = !n.transform.isIdentity();
     if (!hasTransform && clipRect.outside(n.x, n.y, n.w, n.h))
         return;
+    const hasColorCtx = n.colorSpace != ColorSpace.inherit || n.gamutMapping != GamutMapping.inherit;
+    if (hasColorCtx)
+        list.pushColorContext(n.colorSpace, n.gamutMapping);
     if (hasOpacity)
         list.pushOpacity(n.opacity);
     if (hasTransform)
@@ -80,6 +84,8 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
     case NodeKind.Custom:
         if (n.hasBackground && !n.background.empty())
             paintBackground(list, n.x, n.y, n.w, n.h, 0, n.background);
+        else if (n.hasWideBgColor)
+            list.fillRectWide(n.x, n.y, n.w, n.h, n.wideBgColor);
         else if (n.fillBackground)
             list.fillRect(n.x, n.y, n.w, n.h, n.bgColor);
         break;
@@ -106,7 +112,8 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
         break;
     case NodeKind.MeshView:
         if (n.meshPixels.length && n.meshSrcW && n.meshSrcH)
-            list.imageBlit(n.x, n.y, n.w, n.h, n.meshSrcW, n.meshSrcH, n.meshPixels, n.imageAlpha);
+            list.imageBlit(n.x, n.y, n.w, n.h, n.meshSrcW, n.meshSrcH, n.meshPixels, n.imageAlpha,
+                n.imageFit, n.imageAlignX, n.imageAlignY, n.imageTileScale, 0.0f, n.imageColorSpace);
         else
             list.fillRect(n.x, n.y, n.w, n.h, ColorRgba.rgb(20, 26, 40));
         break;
@@ -218,6 +225,8 @@ private void paintNode(ref NodeStore store, NodeId id, ref DisplayList list, Pai
         list.popTransform();
     if (hasOpacity)
         list.popOpacity();
+    if (hasColorCtx)
+        list.popColorContext();
 }
 
 private float min(float a, float b) @safe @nogc pure nothrow

@@ -3,6 +3,7 @@ module dew.backend.software;
 
 import dew.backend.iface;
 import dew.cache;
+import dew.color : ColorManagedImageCache, ColorPipeline, RgbColorProfile;
 import dew.display_list;
 import dew.raster;
 import dew.render_policy;
@@ -11,17 +12,20 @@ import dew.screenshot : ScreenshotBackend;
 import std.algorithm : clamp, max, min;
 
 /// RGBA8 framebuffer filled from the display list via `dew.raster` (rounded rects,
-/// gradients, active-edge paths, cached/tiled images, clip stack).
+/// gradients, active-edge paths, cached/tiled images, clip stack, color management).
 final class SoftwareBackend : RenderBackend, ScreenshotBackend
 {
     ubyte[] pixels;
     uint width, height;
     size_t frameCount;
+    RgbColorProfile displayProfile = RgbColorProfile.srgb();
+    bool osManagesSdrToPanel = false;
 
     private RasterClip[32] clipStack;
     private size_t clipDepth;
     private RasterPath path;
     private ResampledImageCache imageCache;
+    private ColorManagedImageCache imageColorCache;
 
     this(uint w = 800, uint h = 600) @safe
     {
@@ -46,14 +50,29 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
         path.begin();
         pushClip(0, 0, cast(int) width, cast(int) height);
 
+        const ColorPipeline pipe = ColorPipeline.resolve(
+            list.renderPolicy.color, displayProfile, osManagesSdrToPanel, false);
+
         auto surf = PixelSurface(pixels.ptr, width, height, width * 4, false, clipStack[0]);
-        if (list.hasClearColor)
-            clearSurface(surf, list.clearColor.r, list.clearColor.g, list.clearColor.b, list.clearColor.a);
-        else
-            clearSurface(surf, 40, 40, 44, 255);
+        const ColorRgba bgRaw = list.hasClearColor ? list.clearColor : ColorRgba(40, 40, 44, 255);
+        const ColorRgba bg = pipe.mapRgba8(bgRaw);
+        clearSurface(surf, bg.r, bg.g, bg.b, bg.a);
 
         ResampleContext rctx;
         rctx.preferCrispEdges = true;
+
+        ColorRgba mapC1(const ref DrawCmd cmd) @safe @nogc pure nothrow
+        {
+            return cmd.hasWideColor
+                ? pipe.mapToRgba8(cmd.wideColor, cmd.gamutMapping)
+                : pipe.mapRgba8(cmd.color, cmd.srcColorSpace, cmd.gamutMapping);
+        }
+        ColorRgba mapC2(const ref DrawCmd cmd) @safe @nogc pure nothrow
+        {
+            return cmd.hasWideColor
+                ? pipe.mapToRgba8(cmd.wideColor2, cmd.gamutMapping)
+                : pipe.mapRgba8(cmd.color2, cmd.srcColorSpace, cmd.gamutMapping);
+        }
 
         foreach (ref cmd; list.cmds)
         {
@@ -61,41 +80,65 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
             final switch (cmd.op)
             {
             case DrawOp.FillRect:
-                if (cmd.hasGradient)
-                    fillRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, 0,
-                        cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
-                        true, cmd.color2.r, cmd.color2.g, cmd.color2.b, cmd.color2.a, cmd.gradAngleDeg);
-                else
-                    fillRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h,
-                        cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                {
+                    const c1 = mapC1(cmd);
+                    if (cmd.hasGradient)
+                    {
+                        const c2 = mapC2(cmd);
+                        fillRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, 0,
+                            c1.r, c1.g, c1.b, c1.a,
+                            true, c2.r, c2.g, c2.b, c2.a, cmd.gradAngleDeg);
+                    }
+                    else
+                        fillRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, c1.r, c1.g, c1.b, c1.a);
+                }
                 break;
             case DrawOp.StrokeRect:
-                strokeRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.cornerRadius,
-                    cmd.param > 0 ? cmd.param : 1,
-                    cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
-                    cmd.hasGradient, cmd.color2.r, cmd.color2.g, cmd.color2.b, cmd.color2.a, cmd.gradAngleDeg);
+                {
+                    const c1 = mapC1(cmd);
+                    const c2 = cmd.hasGradient ? mapC2(cmd) : cmd.color2;
+                    strokeRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.cornerRadius,
+                        cmd.param > 0 ? cmd.param : 1,
+                        c1.r, c1.g, c1.b, c1.a,
+                        cmd.hasGradient, c2.r, c2.g, c2.b, c2.a, cmd.gradAngleDeg);
+                }
                 break;
             case DrawOp.FillRoundedRect:
-                fillRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
-                    cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
-                    cmd.hasGradient, cmd.color2.r, cmd.color2.g, cmd.color2.b, cmd.color2.a, cmd.gradAngleDeg);
+                {
+                    const c1 = mapC1(cmd);
+                    const c2 = cmd.hasGradient ? mapC2(cmd) : cmd.color2;
+                    fillRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
+                        c1.r, c1.g, c1.b, c1.a,
+                        cmd.hasGradient, c2.r, c2.g, c2.b, c2.a, cmd.gradAngleDeg);
+                }
                 break;
             case DrawOp.FillCircle:
-                fillCircleRaster(surf, cmd.x, cmd.y, cmd.param,
-                    cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                {
+                    const c1 = mapC1(cmd);
+                    fillCircleRaster(surf, cmd.x, cmd.y, cmd.param, c1.r, c1.g, c1.b, c1.a);
+                }
                 break;
             case DrawOp.StrokeCircle:
-                strokeCircleRaster(surf, cmd.x, cmd.y, cmd.w, cmd.param > 0 ? cmd.param : 1,
-                    cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                {
+                    const c1 = mapC1(cmd);
+                    strokeCircleRaster(surf, cmd.x, cmd.y, cmd.w, cmd.param > 0 ? cmd.param : 1,
+                        c1.r, c1.g, c1.b, c1.a);
+                }
                 break;
             case DrawOp.Line:
-                strokeLineRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.param > 0 ? cmd.param : 1,
-                    cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a, cmd.roundCap);
+                {
+                    const c1 = mapC1(cmd);
+                    strokeLineRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, max(1.0f, cmd.param),
+                        c1.r, c1.g, c1.b, c1.a, cmd.roundCap);
+                }
                 break;
             case DrawOp.TextRun:
-                auto tw = cmd.text.length * cmd.fontSize * 0.5f;
-                fillRectRaster(surf, cmd.x, cmd.y - cmd.fontSize, tw, cmd.fontSize * 0.15f,
-                    cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                {
+                    const c1 = mapC1(cmd);
+                    auto tw = cmd.text.length * cmd.fontSize * 0.5f;
+                    fillRectRaster(surf, cmd.x, cmd.y - cmd.fontSize, tw, cmd.fontSize * 0.15f,
+                        c1.r, c1.g, c1.b, c1.a);
+                }
                 break;
             case DrawOp.ClipPush:
                 pushClip(cast(int) cmd.x, cast(int) cmd.y,
@@ -124,22 +167,32 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
                 path.close();
                 break;
             case DrawOp.PathFill:
-                path.fill(surf, cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                {
+                    const c1 = mapC1(cmd);
+                    path.fill(surf, c1.r, c1.g, c1.b, c1.a);
+                }
                 break;
             case DrawOp.PathStroke:
-                path.stroke(surf, cmd.param > 0 ? cmd.param : 1,
-                    cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a, cmd.roundCap);
+                {
+                    const c1 = mapC1(cmd);
+                    path.stroke(surf, cmd.param > 0 ? cmd.param : 1, c1.r, c1.g, c1.b, c1.a, cmd.roundCap);
+                }
                 break;
             case DrawOp.ImageBlit:
-                blitImageSurface(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.srcW, cmd.srcH,
-                    cmd.pixels, cmd.alpha, cmd.imageFit, cmd.imageAlignX, cmd.imageAlignY,
-                    cmd.imageTileScale, cmd.cornerRadius, &imageCache, rctx);
+                {
+                    const mappedPx = imageColorCache.transformRgba8(
+                        cmd.pixels, cmd.srcW, cmd.srcH, pipe, cmd.srcColorSpace, cmd.gamutMapping);
+                    blitImageSurface(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.srcW, cmd.srcH,
+                        mappedPx, cmd.alpha, cmd.imageFit, cmd.imageAlignX, cmd.imageAlignY,
+                        cmd.imageTileScale, cmd.cornerRadius, &imageCache, rctx);
+                }
                 break;
             case DrawOp.GlassRegion:
                 {
-                    const ubyte effA = cast(ubyte)(cmd.color.a * clamp(cmd.c1y, 0.12f, 0.9f));
+                    const c1 = mapC1(cmd);
+                    const ubyte effA = cast(ubyte)(c1.a * clamp(cmd.c1y, 0.12f, 0.9f));
                     fillRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
-                        cmd.color.r, cmd.color.g, cmd.color.b, effA);
+                        c1.r, c1.g, c1.b, effA);
                 }
                 break;
             }
@@ -151,6 +204,7 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
     {
         pixels.length = 0;
         imageCache.clear();
+        imageColorCache.clear();
     }
 
     override bool captureRgba(out ubyte[] rgba, out uint w, out uint h) @safe

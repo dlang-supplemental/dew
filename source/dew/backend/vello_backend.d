@@ -8,6 +8,7 @@ module dew.backend.vello_backend;
 
 import dew.backend.iface;
 import dew.backend.font;
+import dew.color : ColorManagedImageCache, ColorPipeline, RgbColorProfile;
 import dew.display_list;
 import dew.render_policy;
 import dew.screenshot : ScreenshotBackend;
@@ -18,6 +19,8 @@ version (DewHeadless)
     final class VelloRenderBackend : RenderBackend, ScreenshotBackend
     {
         ColorRgba clearColor = ColorRgba(30, 30, 36, 255);
+        RgbColorProfile displayProfile = RgbColorProfile.srgb();
+        bool osManagesSdrToPanel = false;
         override void resize(uint, uint) @safe {}
         override void present(ref DisplayList, uint, uint) @safe {}
         override void shutdown() @safe {}
@@ -45,6 +48,9 @@ else
         private uint width, height;
         private bool ready;
         ColorRgba clearColor = ColorRgba(30, 30, 36, 255);
+        RgbColorProfile displayProfile = RgbColorProfile.srgb();
+        bool osManagesSdrToPanel = false;
+        private ColorManagedImageCache imageColorCache;
 
         void attach(void* hwnd, void* hinstance, uint w, uint h,
             VelloBackendId backend = VelloBackendId.All) @trusted
@@ -165,98 +171,127 @@ else
         private void recordScene(ref DisplayList list) @trusted
         {
             scene.reset();
+            const ColorPipeline pipe = ColorPipeline.resolve(
+                list.renderPolicy.color, displayProfile, osManagesSdrToPanel, false);
             const VelloImageQuality iq = list.renderPolicy.vectorSmoothing == VectorSmoothingMode.linearAA
                 ? VelloImageQuality.high
                 : (list.renderPolicy.vectorSmoothing == VectorSmoothingMode.crisp
                     ? VelloImageQuality.low
                     : VelloImageQuality.medium);
 
+            ColorRgba mapC1(const ref DrawCmd cmd) @safe @nogc pure nothrow
+            {
+                return cmd.hasWideColor
+                    ? pipe.mapToRgba8(cmd.wideColor, cmd.gamutMapping)
+                    : pipe.mapRgba8(cmd.color, cmd.srcColorSpace, cmd.gamutMapping);
+            }
+            ColorRgba mapC2(const ref DrawCmd cmd) @safe @nogc pure nothrow
+            {
+                return cmd.hasWideColor
+                    ? pipe.mapToRgba8(cmd.wideColor2, cmd.gamutMapping)
+                    : pipe.mapRgba8(cmd.color2, cmd.srcColorSpace, cmd.gamutMapping);
+            }
+
             foreach (ref cmd; list.cmds)
             {
                 final switch (cmd.op)
                 {
                 case DrawOp.FillRect:
-                    if (cmd.hasGradient)
                     {
-                        double x0, y0, x1, y1;
-                        gradEndpoints(cmd.x, cmd.y, cmd.w, cmd.h, cmd.gradAngleDeg, x0, y0, x1, y1);
-                        scene.fillLinearRect(cmd.x, cmd.y, cmd.w, cmd.h, x0, y0, x1, y1,
-                            cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
-                            cmd.color2.r, cmd.color2.g, cmd.color2.b, cmd.color2.a);
-                    }
-                    else
-                    {
-                        scene.fillRect(cmd.x, cmd.y, cmd.w, cmd.h,
-                            cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                        const c1 = mapC1(cmd);
+                        if (cmd.hasGradient)
+                        {
+                            const c2 = mapC2(cmd);
+                            double x0, y0, x1, y1;
+                            gradEndpoints(cmd.x, cmd.y, cmd.w, cmd.h, cmd.gradAngleDeg, x0, y0, x1, y1);
+                            scene.fillLinearRect(cmd.x, cmd.y, cmd.w, cmd.h, x0, y0, x1, y1,
+                                c1.r, c1.g, c1.b, c1.a, c2.r, c2.g, c2.b, c2.a);
+                        }
+                        else
+                        {
+                            scene.fillRect(cmd.x, cmd.y, cmd.w, cmd.h, c1.r, c1.g, c1.b, c1.a);
+                        }
                     }
                     break;
                 case DrawOp.StrokeRect:
                     {
+                        const c1 = mapC1(cmd);
                         const sw = cmd.param > 0 ? cmd.param : 1;
                         if (cmd.hasGradient)
                         {
+                            const c2 = mapC2(cmd);
                             double x0, y0, x1, y1;
                             gradEndpoints(cmd.x, cmd.y, cmd.w, cmd.h, cmd.gradAngleDeg, x0, y0, x1, y1);
                             scene.strokeLinearRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h,
                                 cmd.cornerRadius, sw, x0, y0, x1, y1,
-                                cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
-                                cmd.color2.r, cmd.color2.g, cmd.color2.b, cmd.color2.a);
+                                c1.r, c1.g, c1.b, c1.a, c2.r, c2.g, c2.b, c2.a);
                         }
                         else if (cmd.cornerRadius > 0.0f)
                         {
                             scene.strokeRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.cornerRadius, sw,
-                                cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                                c1.r, c1.g, c1.b, c1.a);
                         }
                         else
                         {
                             scene.strokeRect(cmd.x, cmd.y, cmd.w, cmd.h, sw,
-                                cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                                c1.r, c1.g, c1.b, c1.a);
                         }
                     }
                     break;
                 case DrawOp.FillRoundedRect:
-                    if (cmd.hasGradient)
                     {
-                        double x0, y0, x1, y1;
-                        gradEndpoints(cmd.x, cmd.y, cmd.w, cmd.h, cmd.gradAngleDeg, x0, y0, x1, y1);
-                        scene.fillLinearRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
-                            x0, y0, x1, y1,
-                            cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
-                            cmd.color2.r, cmd.color2.g, cmd.color2.b, cmd.color2.a);
-                    }
-                    else
-                    {
-                        scene.fillRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
-                            cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                        const c1 = mapC1(cmd);
+                        if (cmd.hasGradient)
+                        {
+                            const c2 = mapC2(cmd);
+                            double x0, y0, x1, y1;
+                            gradEndpoints(cmd.x, cmd.y, cmd.w, cmd.h, cmd.gradAngleDeg, x0, y0, x1, y1);
+                            scene.fillLinearRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
+                                x0, y0, x1, y1, c1.r, c1.g, c1.b, c1.a, c2.r, c2.g, c2.b, c2.a);
+                        }
+                        else
+                        {
+                            scene.fillRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
+                                c1.r, c1.g, c1.b, c1.a);
+                        }
                     }
                     break;
                 case DrawOp.FillCircle:
-                    scene.fillCircle(cmd.x, cmd.y, cmd.param,
-                        cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    {
+                        const c1 = mapC1(cmd);
+                        scene.fillCircle(cmd.x, cmd.y, cmd.param, c1.r, c1.g, c1.b, c1.a);
+                    }
                     break;
                 case DrawOp.StrokeCircle:
-                    scene.strokeCircle(cmd.x, cmd.y, cmd.w, cmd.param > 0 ? cmd.param : 1,
-                        cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    {
+                        const c1 = mapC1(cmd);
+                        scene.strokeCircle(cmd.x, cmd.y, cmd.w, cmd.param > 0 ? cmd.param : 1,
+                            c1.r, c1.g, c1.b, c1.a);
+                    }
                     break;
                 case DrawOp.Line:
-                    scene.strokeLine(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param > 0 ? cmd.param : 1,
-                        cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    {
+                        const c1 = mapC1(cmd);
+                        scene.strokeLine(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param > 0 ? cmd.param : 1,
+                            c1.r, c1.g, c1.b, c1.a);
+                    }
                     break;
                 case DrawOp.TextRun:
                     {
+                        const c1 = mapC1(cmd);
                         uint fontIdx = 0;
                         auto font = uiFontBytesForFamily(cmd.fontFamily, cmd.bold, fontIdx);
                         if (font.length && cmd.text.length)
                         {
                             scene.drawText(font, fontIdx, cmd.fontSize,
-                                cmd.x, cmd.y, cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a,
+                                cmd.x, cmd.y, c1.r, c1.g, c1.b, c1.a,
                                 cmd.text, cmd.bold);
                         }
                         else if (cmd.text.length)
                         {
                             auto tw = cmd.text.length * cmd.fontSize * 0.5;
                             scene.fillRect(cmd.x, cmd.y - cmd.fontSize * 0.8, tw, cmd.fontSize * 0.12,
-                                cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                                c1.r, c1.g, c1.b, c1.a);
                         }
                     }
                     break;
@@ -285,19 +320,27 @@ else
                     scene.closePath();
                     break;
                 case DrawOp.PathFill:
-                    scene.fillPath(cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    {
+                        const c1 = mapC1(cmd);
+                        scene.fillPath(c1.r, c1.g, c1.b, c1.a);
+                    }
                     break;
                 case DrawOp.PathStroke:
-                    scene.strokePathEx(cmd.param > 0 ? cmd.param : 1,
-                        cmd.roundCap ? VelloStrokeCap.round : VelloStrokeCap.butt,
-                        cmd.roundCap ? VelloStrokeJoin.round : VelloStrokeJoin.miter,
-                        cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a);
+                    {
+                        const c1 = mapC1(cmd);
+                        scene.strokePathEx(cmd.param > 0 ? cmd.param : 1,
+                            cmd.roundCap ? VelloStrokeCap.round : VelloStrokeCap.butt,
+                            cmd.roundCap ? VelloStrokeJoin.round : VelloStrokeJoin.miter,
+                            c1.r, c1.g, c1.b, c1.a);
+                    }
                     break;
                 case DrawOp.ImageBlit:
                     if (cmd.pixels.length && cmd.srcW && cmd.srcH)
                     {
+                        const mappedPx = imageColorCache.transformRgba8(
+                            cmd.pixels, cmd.srcW, cmd.srcH, pipe, cmd.srcColorSpace, cmd.gamutMapping);
                         scene.drawImageEx(cmd.x, cmd.y, cmd.w, cmd.h,
-                            cmd.srcW, cmd.srcH, cmd.pixels, cmd.alpha,
+                            cmd.srcW, cmd.srcH, mappedPx, cmd.alpha,
                             cast(VelloImageFit) cmd.imageFit,
                             cmd.imageAlignX, cmd.imageAlignY,
                             cmd.imageTileScale, iq, cmd.cornerRadius);
@@ -306,9 +349,10 @@ else
                 case DrawOp.GlassRegion:
                     {
                         import std.algorithm : clamp;
-                        const ubyte effA = cast(ubyte)(cmd.color.a * clamp(cmd.c1y, 0.12f, 0.9f));
+                        const c1 = mapC1(cmd);
+                        const ubyte effA = cast(ubyte)(c1.a * clamp(cmd.c1y, 0.12f, 0.9f));
                         scene.fillRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
-                            cmd.color.r, cmd.color.g, cmd.color.b, effA);
+                            c1.r, c1.g, c1.b, effA);
                     }
                     break;
                 }

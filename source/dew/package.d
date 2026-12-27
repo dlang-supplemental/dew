@@ -15,6 +15,8 @@ public import dew.style;
 public import dew.a2ui;
 public import dew.cursor;
 public import dew.background;
+public import dew.color;
+public import dew.icc;
 public import dew.render_policy;
 public import dew.arena;
 public import dew.icon;
