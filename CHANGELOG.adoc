@@ -2,6 +2,14 @@
 
 See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlang-supplemental Docs Hub Changelog].
 
+== 2026-12-28
+
+=== Rounded clips, radial gradients, and blurred rounded rects (0.1.28)
+
+* **`dew.display_list`:** Added `clipPushRounded`, `fillRadialRect`, `fillRadialRoundedRect`, `fillRadialCircle`, and `fillBlurredRoundedRect` (plus `applyContentScale` scaling) using additive default-initialized fields on `DrawCmd` without altering `DrawOp`.
+* **`dew.raster`:** Extended `RasterClip` with optional rounded-rect SDF clipping (`clipAlphaAt`) applied across existing fill/stroke/path/image rasterizers; added `fillRadialRectRaster`, `fillRadialCircleRaster`, and analytical Gaussian `fillBlurredRoundedRectRaster`.
+* **Backends (`dew.backend.software`, `dew.backend.vello_backend`):** Dispatched rounded clips, circular/elliptical radial gradients (with affine Y-scale transform on Vello), and blurred rounded rects.
+
 == 2026-12-26
 
 === Inherit root SVG stroke attributes and honor vector smoothing
