@@ -121,6 +121,14 @@ struct DrawCmd
     bool hasWideColor = false;
     ColorF wideColor;
     ColorF wideColor2;
+    /// Radial gradient metadata (reuses `DrawOp.FillRect`/`FillRoundedRect`/`FillCircle`).
+    bool isRadial = false;
+    float radialCenterX = 0;
+    float radialCenterY = 0;
+    float radialRadius = 0;
+    float radialScaleY = 1.0f;
+    /// Gaussian blur standard deviation for soft rounded-rect shadows (`DrawOp.FillRoundedRect`).
+    float blurStdDev = 0.0f;
 }
 
 struct DisplayList
@@ -565,6 +573,85 @@ struct DisplayList
         pathStroke(width, c, false);
     }
 
+    void fillRadialRect(float x, float y, float w, float h,
+        float cx, float cy, float gradRadius,
+        ColorRgba inner, ColorRgba outer, float scaleY = 1.0f) @safe nothrow
+    {
+        if (w <= 0 || h <= 0)
+            return;
+        xformPt(x, y);
+        xformPt(cx, cy);
+        const sx = xformScaleX();
+        const sy = xformScaleY();
+        const sAvg = xformScale();
+        DrawCmd d;
+        d.op = DrawOp.FillRect;
+        d.x = x;
+        d.y = y;
+        d.w = w * sx;
+        d.h = h * sy;
+        d.color = applyOpacity(inner);
+        d.color2 = applyOpacity(outer);
+        d.hasGradient = true;
+        d.isRadial = true;
+        d.radialCenterX = cx;
+        d.radialCenterY = cy;
+        d.radialRadius = gradRadius * sAvg;
+        d.radialScaleY = (sx > 1e-4f ? scaleY * (sy / sx) : scaleY);
+        stampColorContext(d);
+        cmds ~= d;
+    }
+
+    void fillRadialRoundedRect(float x, float y, float w, float h, float cornerRadius,
+        float cx, float cy, float gradRadius,
+        ColorRgba inner, ColorRgba outer, float scaleY = 1.0f) @safe nothrow
+    {
+        if (w <= 0 || h <= 0)
+            return;
+        xformPt(x, y);
+        xformPt(cx, cy);
+        const sx = xformScaleX();
+        const sy = xformScaleY();
+        const sAvg = xformScale();
+        DrawCmd d;
+        d.op = DrawOp.FillRoundedRect;
+        d.x = x;
+        d.y = y;
+        d.w = w * sx;
+        d.h = h * sy;
+        d.param = cornerRadius * sAvg;
+        d.color = applyOpacity(inner);
+        d.color2 = applyOpacity(outer);
+        d.hasGradient = true;
+        d.isRadial = true;
+        d.radialCenterX = cx;
+        d.radialCenterY = cy;
+        d.radialRadius = gradRadius * sAvg;
+        d.radialScaleY = (sx > 1e-4f ? scaleY * (sy / sx) : scaleY);
+        stampColorContext(d);
+        cmds ~= d;
+    }
+
+    void fillBlurredRoundedRect(float x, float y, float w, float h, float cornerRadius,
+        float stdDev, ColorRgba c) @safe nothrow
+    {
+        if (w <= 0 || h <= 0 || c.a == 0)
+            return;
+        xformPt(x, y);
+        const sAvg = xformScale();
+        DrawCmd d;
+        d.op = DrawOp.FillRoundedRect;
+        d.x = x;
+        d.y = y;
+        d.w = w * xformScaleX();
+        d.h = h * xformScaleY();
+        d.param = cornerRadius * sAvg;
+        d.blurStdDev = stdDev > 0 ? stdDev * sAvg : 0.0f;
+        d.color = applyOpacity(c);
+        stampColorContext(d);
+        cmds ~= d;
+    }
+
     void fillCircle(float cx, float cy, float radius, ColorRgba c) @safe nothrow
     {
         xformPt(cx, cy);
@@ -574,6 +661,40 @@ struct DisplayList
         d.y = cy;
         d.param = radius * xformScale();
         d.color = applyOpacity(c);
+        stampColorContext(d);
+        cmds ~= d;
+    }
+
+    void fillRadialCircle(float cx, float cy, float radius,
+        ColorRgba inner, ColorRgba outer, float scaleY = 1.0f) @safe nothrow
+    {
+        fillRadialCircle(cx, cy, radius, cx, cy, radius, inner, outer, scaleY);
+    }
+
+    void fillRadialCircle(float cx, float cy, float radius,
+        float gradCx, float gradCy, float gradRadius,
+        ColorRgba inner, ColorRgba outer, float scaleY = 1.0f) @safe nothrow
+    {
+        if (radius <= 0)
+            return;
+        xformPt(cx, cy);
+        xformPt(gradCx, gradCy);
+        const sx = xformScaleX();
+        const sy = xformScaleY();
+        const sAvg = xformScale();
+        DrawCmd d;
+        d.op = DrawOp.FillCircle;
+        d.x = cx;
+        d.y = cy;
+        d.param = radius * sAvg;
+        d.color = applyOpacity(inner);
+        d.color2 = applyOpacity(outer);
+        d.hasGradient = true;
+        d.isRadial = true;
+        d.radialCenterX = gradCx;
+        d.radialCenterY = gradCy;
+        d.radialRadius = gradRadius * sAvg;
+        d.radialScaleY = (sx > 1e-4f ? scaleY * (sy / sx) : scaleY);
         stampColorContext(d);
         cmds ~= d;
     }
@@ -634,6 +755,19 @@ struct DisplayList
         d.y = y;
         d.w = w * xformScaleX();
         d.h = h * xformScaleY();
+        cmds ~= d;
+    }
+
+    void clipPushRounded(float x, float y, float w, float h, float radius) @safe nothrow
+    {
+        xformPt(x, y);
+        DrawCmd d;
+        d.op = DrawOp.ClipPush;
+        d.x = x;
+        d.y = y;
+        d.w = w * xformScaleX();
+        d.h = h * xformScaleY();
+        d.cornerRadius = radius > 0 ? radius * xformScale() : 0.0f;
         cmds ~= d;
     }
 
@@ -799,15 +933,33 @@ struct DisplayList
                 d.h *= sy;
                 if (d.op == DrawOp.StrokeRect || d.op == DrawOp.FillRoundedRect || d.op == DrawOp.GlassRegion)
                     d.param *= sAvg;
-                if (d.op == DrawOp.StrokeRect || d.op == DrawOp.ImageBlit)
+                if (d.op == DrawOp.StrokeRect || d.op == DrawOp.ImageBlit || d.op == DrawOp.ClipPush)
                     d.cornerRadius *= sAvg;
                 if (d.op == DrawOp.ImageBlit)
                     d.imageTileScale *= sAvg;
+                if (d.op == DrawOp.FillRoundedRect && d.blurStdDev > 0)
+                    d.blurStdDev *= sAvg;
+                if ((d.op == DrawOp.FillRect || d.op == DrawOp.FillRoundedRect) && d.isRadial)
+                {
+                    d.radialCenterX *= sx;
+                    d.radialCenterY *= sy;
+                    d.radialRadius *= sAvg;
+                    if (sx > 1e-4f)
+                        d.radialScaleY *= sy / sx;
+                }
                 break;
             case DrawOp.FillCircle:
                 d.x *= sx;
                 d.y *= sy;
                 d.param *= sAvg;
+                if (d.isRadial)
+                {
+                    d.radialCenterX *= sx;
+                    d.radialCenterY *= sy;
+                    d.radialRadius *= sAvg;
+                    if (sx > 1e-4f)
+                        d.radialScaleY *= sy / sx;
+                }
                 break;
             case DrawOp.StrokeCircle:
                 d.x *= sx;
@@ -901,4 +1053,28 @@ unittest
         if (cmd.op == DrawOp.PathQuadTo)
             quadCount++;
     assert(quadCount == 2);
+
+    // Rounded clip, radial fills, blurred rounded rect, and applyContentScale
+    list.clear();
+    list.clipPushRounded(10, 20, 100, 50, 12);
+    list.fillRadialRect(10, 20, 100, 50, 60, 45, 40,
+        ColorRgba.rgba(255, 255, 255, 200), ColorRgba.rgba(255, 255, 255, 0), 0.5f);
+    list.fillRadialRoundedRect(10, 20, 100, 50, 8, 60, 45, 40,
+        ColorRgba.rgba(255, 255, 255, 200), ColorRgba.rgba(255, 255, 255, 0));
+    list.fillRadialCircle(50, 50, 20,
+        ColorRgba.rgba(100, 200, 255, 255), ColorRgba.rgba(100, 200, 255, 0));
+    list.fillBlurredRoundedRect(10, 20, 100, 50, 10, 6.0f, ColorRgba.rgba(0, 0, 0, 90));
+    list.clipPop();
+    assert(list.cmds.length == 6);
+    assert(list.cmds[0].op == DrawOp.ClipPush && list.cmds[0].cornerRadius == 12);
+    assert(list.cmds[1].op == DrawOp.FillRect && list.cmds[1].isRadial && list.cmds[1].radialScaleY == 0.5f);
+    assert(list.cmds[2].op == DrawOp.FillRoundedRect && list.cmds[2].isRadial && list.cmds[2].param == 8);
+    assert(list.cmds[3].op == DrawOp.FillCircle && list.cmds[3].isRadial);
+    assert(list.cmds[4].op == DrawOp.FillRoundedRect && list.cmds[4].blurStdDev == 6.0f);
+
+    list.applyContentScale(ScaleFactor.uniform(2.0f));
+    assert(list.cmds[0].cornerRadius == 24);
+    assert(list.cmds[1].radialCenterX == 120 && list.cmds[1].radialCenterY == 90 && list.cmds[1].radialRadius == 80);
+    assert(list.cmds[1].radialScaleY == 0.5f);
+    assert(list.cmds[4].blurStdDev == 12.0f);
 }

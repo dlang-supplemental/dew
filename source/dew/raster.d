@@ -8,7 +8,7 @@ import dew.cache;
 import dew.render_policy : VectorSmoothingMode;
 import dew.resample;
 import std.algorithm : clamp, max, min;
-import std.math : ceil, cos, fabs, floor, sin, sqrt, PI;
+import std.math : ceil, cos, exp, fabs, floor, sin, sqrt, PI;
 
 /// Vector blend used by the current raster pass. Hosts set this from `RenderPolicy`.
 private VectorSmoothingMode gRasterVectorSmoothing = VectorSmoothingMode.srgbAA;
@@ -55,6 +55,21 @@ immutable ubyte[4096] lin12ToSrgb = () {
 struct RasterClip
 {
     int x0, y0, x1, y1;
+    bool hasRoundedRect = false;
+    float rx = 0, ry = 0, rw = 0, rh = 0, rRadius = 0;
+}
+
+/// Anti-aliased coverage factor `[0, 1]` for pixel center `(px, py)` against `clip`'s rounded rect (if any).
+float clipAlphaAt(const ref RasterClip clip, float px, float py) @safe @nogc pure nothrow
+{
+    if (!clip.hasRoundedRect || clip.rRadius <= 0.5f)
+        return 1.0f;
+    const float d = roundedRectSdf(px, py, clip.rx, clip.ry, clip.rw, clip.rh, clip.rRadius);
+    if (d <= -0.5f)
+        return 1.0f;
+    if (d >= 0.5f)
+        return 0.0f;
+    return 0.5f - d;
 }
 
 /// Unified pixel buffer view supporting RGBA8 (SoftwareBackend) and BGRA8 (Win32 DIB).
@@ -267,6 +282,20 @@ void fillSolidSpan(ref PixelSurface surf, int y, int x0, int x1, ubyte r, ubyte 
         return;
 
     ubyte* row = surf.ptr + cast(size_t) y * surf.strideBytes;
+    if (surf.clip.hasRoundedRect && surf.clip.rRadius > 0.5f)
+    {
+        const float py = y + 0.5f;
+        foreach (x; lx0 .. lx1)
+        {
+            const float cov = clipAlphaAt(surf.clip, x + 0.5f, py);
+            if (cov <= 0.0f)
+                continue;
+            const ubyte ea = cov >= 0.999f ? a : cast(ubyte)(a * cov + 0.5f);
+            if (ea)
+                blendPixelSurface(surf, row + cast(size_t) x * 4, r, g, b, ea);
+        }
+        return;
+    }
     if (a == 255)
     {
         const ubyte c0 = surf.isBgra ? b : r;
@@ -477,7 +506,7 @@ void fillRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw, 
         const float py = y + 0.5f;
         const bool middleBand = (y >= topCornerEnd && y < botCornerStart) && (solidX1 > solidX0);
 
-        if (!hasGrad && middleBand)
+        if (!hasGrad && middleBand && !surf.clip.hasRoundedRect)
         {
             // Edge AA pixels on left/right of flat vertical sides + fast span fill across interior!
             foreach (x; x0 .. solidX0)
@@ -513,7 +542,13 @@ void fillRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw, 
             const float d = roundedRectSdf(px, py, fx, fy, fw, fh, rad);
             if (d >= 0.5f)
                 continue;
-            const float cov = clamp(0.5f - d, 0.0f, 1.0f);
+            float cov = clamp(0.5f - d, 0.0f, 1.0f);
+            if (surf.clip.hasRoundedRect)
+            {
+                cov *= clipAlphaAt(surf.clip, px, py);
+                if (cov <= 0.0f)
+                    continue;
+            }
             if (!hasGrad)
             {
                 const ubyte ea = cast(ubyte)(a0 * cov + 0.5f);
@@ -585,7 +620,16 @@ void strokeRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw
             const float d = fabs(roundedRectSdf(px, py, fx, fy, fw, fh, rad));
             if (d < halfT + 0.5f)
             {
-                const float cov = clamp((halfT + 0.5f) - d, 0.0f, 1.0f);
+                float cov = clamp((halfT + 0.5f) - d, 0.0f, 1.0f);
+                if (surf.clip.hasRoundedRect)
+                {
+                    cov *= clipAlphaAt(surf.clip, px, py);
+                    if (cov <= 0.0f)
+                    {
+                        x++;
+                        continue;
+                    }
+                }
                 if (!hasGrad)
                 {
                     const ubyte ea = cast(ubyte)(a0 * cov + 0.5f);
@@ -625,27 +669,204 @@ void fillCircleRaster(ref PixelSurface surf, float cx, float cy, float radius,
 
     foreach (y; y0 .. y1)
     {
-        const float dy = y + 0.5f - cy;
+        const float py = y + 0.5f;
+        const float dy = py - cy;
         const float dy2 = dy * dy;
         ubyte* row = surf.ptr + cast(size_t) y * surf.strideBytes;
         foreach (x; x0 .. x1)
         {
-            const float dx = x + 0.5f - cx;
+            const float px = x + 0.5f;
+            const float dx = px - cx;
             const float d2 = dx * dx + dy2;
             if (d2 >= rOuter2)
                 continue;
-            if (d2 <= rInner2)
+            float cov = 1.0f;
+            if (d2 > rInner2)
+                cov = clamp(rOuter - sqrt(d2), 0.0f, 1.0f);
+            if (surf.clip.hasRoundedRect)
             {
-                blendPixelSurface(surf, row + x * 4, r, g, b, a);
+                cov *= clipAlphaAt(surf.clip, px, py);
+                if (cov <= 0.0f)
+                    continue;
             }
-            else
+            const ubyte ea = cov >= 0.999f ? a : cast(ubyte)(a * cov + 0.5f);
+            if (ea)
+                blendPixelSurface(surf, row + x * 4, r, g, b, ea);
+        }
+    }
+}
+
+private float erfApprox(float x) @safe @nogc pure nothrow
+{
+    const float s = x < 0.0f ? -1.0f : 1.0f;
+    const float ax = fabs(x);
+    const float t = 1.0f / (1.0f + 0.3275911f * ax);
+    const float y = 1.0f - (((((1.061405429f * t - 1.453152027f) * t) + 1.421413741f) * t - 0.284496736f) * t + 0.254829592f) * t * exp(-ax * ax);
+    return s * y;
+}
+
+/// Fill a rectangle (with optional rounded corners) with a circular or elliptical radial gradient.
+void fillRadialRectRaster(ref PixelSurface surf, float fx, float fy, float fw, float fh,
+    float radius, float cx, float cy, float gradRadius, float scaleY,
+    ubyte r0, ubyte g0, ubyte b0, ubyte a0,
+    ubyte r1, ubyte g1, ubyte b1, ubyte a1) @trusted @nogc nothrow
+{
+    if (!surf.valid || fw <= 0 || fh <= 0 || (a0 == 0 && a1 == 0))
+        return;
+
+    const float rad = clamp(radius, 0.0f, min(fw, fh) * 0.5f);
+    const int x0 = max(surf.clip.x0, cast(int) floor(fx));
+    const int y0 = max(surf.clip.y0, cast(int) floor(fy));
+    const int x1 = min(surf.clip.x1, cast(int) ceil(fx + fw));
+    const int y1 = min(surf.clip.y1, cast(int) ceil(fy + fh));
+    if (x0 >= x1 || y0 >= y1)
+        return;
+
+    const float invR = gradRadius > 1e-4f ? 1.0f / gradRadius : 0.0f;
+    const float invSy = scaleY > 1e-4f ? 1.0f / scaleY : 1.0f;
+    const bool roundShape = rad > 0.5f;
+    const bool roundClip = surf.clip.hasRoundedRect && surf.clip.rRadius > 0.5f;
+
+    foreach (y; y0 .. y1)
+    {
+        const float py = y + 0.5f;
+        const float gdy = (py - cy) * invSy;
+        const float gdy2 = gdy * gdy;
+        ubyte* row = surf.ptr + cast(size_t) y * surf.strideBytes;
+        foreach (x; x0 .. x1)
+        {
+            const float px = x + 0.5f;
+            float cov = 1.0f;
+            if (roundShape)
             {
-                const float dist = sqrt(d2);
-                const float cov = clamp(rOuter - dist, 0.0f, 1.0f);
-                const ubyte ea = cast(ubyte)(a * cov + 0.5f);
-                if (ea)
-                    blendPixelSurface(surf, row + x * 4, r, g, b, ea);
+                const float d = roundedRectSdf(px, py, fx, fy, fw, fh, rad);
+                if (d >= 0.5f)
+                    continue;
+                if (d > -0.5f)
+                    cov = 0.5f - d;
             }
+            if (roundClip)
+            {
+                cov *= clipAlphaAt(surf.clip, px, py);
+                if (cov <= 0.0f)
+                    continue;
+            }
+            const float gdx = px - cx;
+            const float t = invR > 0.0f ? clamp(sqrt(gdx * gdx + gdy2) * invR, 0.0f, 1.0f) : 1.0f;
+            const ubyte cr = cast(ubyte)(r0 + (r1 - r0) * t + 0.5f);
+            const ubyte cg = cast(ubyte)(g0 + (g1 - g0) * t + 0.5f);
+            const ubyte cb = cast(ubyte)(b0 + (b1 - b0) * t + 0.5f);
+            const ubyte ca = cast(ubyte)((a0 + (a1 - a0) * t) * cov + 0.5f);
+            if (ca)
+                blendPixelSurface(surf, row + x * 4, cr, cg, cb, ca);
+        }
+    }
+}
+
+/// Fill a circle with a circular or elliptical radial gradient.
+void fillRadialCircleRaster(ref PixelSurface surf, float cx, float cy, float circleRadius,
+    float gradCx, float gradCy, float gradRadius, float scaleY,
+    ubyte r0, ubyte g0, ubyte b0, ubyte a0,
+    ubyte r1, ubyte g1, ubyte b1, ubyte a1) @trusted @nogc nothrow
+{
+    if (!surf.valid || circleRadius <= 0 || (a0 == 0 && a1 == 0))
+        return;
+
+    const int x0 = max(surf.clip.x0, cast(int) floor(cx - circleRadius - 1));
+    const int y0 = max(surf.clip.y0, cast(int) floor(cy - circleRadius - 1));
+    const int x1 = min(surf.clip.x1, cast(int) ceil(cx + circleRadius + 1));
+    const int y1 = min(surf.clip.y1, cast(int) ceil(cy + circleRadius + 1));
+    if (x0 >= x1 || y0 >= y1)
+        return;
+
+    const float rOuter = circleRadius + 0.5f;
+    const float rInner = max(0.0f, circleRadius - 0.5f);
+    const float rOuter2 = rOuter * rOuter;
+    const float rInner2 = rInner * rInner;
+    const float invR = gradRadius > 1e-4f ? 1.0f / gradRadius : 0.0f;
+    const float invSy = scaleY > 1e-4f ? 1.0f / scaleY : 1.0f;
+    const bool roundClip = surf.clip.hasRoundedRect && surf.clip.rRadius > 0.5f;
+
+    foreach (y; y0 .. y1)
+    {
+        const float py = y + 0.5f;
+        const float cdy = py - cy;
+        const float cdy2 = cdy * cdy;
+        const float gdy = (py - gradCy) * invSy;
+        const float gdy2 = gdy * gdy;
+        ubyte* row = surf.ptr + cast(size_t) y * surf.strideBytes;
+        foreach (x; x0 .. x1)
+        {
+            const float px = x + 0.5f;
+            const float cdx = px - cx;
+            const float d2 = cdx * cdx + cdy2;
+            if (d2 >= rOuter2)
+                continue;
+            float cov = 1.0f;
+            if (d2 > rInner2)
+                cov = clamp(rOuter - sqrt(d2), 0.0f, 1.0f);
+            if (roundClip)
+            {
+                cov *= clipAlphaAt(surf.clip, px, py);
+                if (cov <= 0.0f)
+                    continue;
+            }
+            const float gdx = px - gradCx;
+            const float t = invR > 0.0f ? clamp(sqrt(gdx * gdx + gdy2) * invR, 0.0f, 1.0f) : 1.0f;
+            const ubyte cr = cast(ubyte)(r0 + (r1 - r0) * t + 0.5f);
+            const ubyte cg = cast(ubyte)(g0 + (g1 - g0) * t + 0.5f);
+            const ubyte cb = cast(ubyte)(b0 + (b1 - b0) * t + 0.5f);
+            const ubyte ca = cast(ubyte)((a0 + (a1 - a0) * t) * cov + 0.5f);
+            if (ca)
+                blendPixelSurface(surf, row + x * 4, cr, cg, cb, ca);
+        }
+    }
+}
+
+/// Analytical Gaussian-blurred rounded rectangle fill (soft elevation shadows).
+void fillBlurredRoundedRectRaster(ref PixelSurface surf, float fx, float fy, float fw, float fh,
+    float radius, float stdDev, ubyte r, ubyte g, ubyte b, ubyte a) @trusted @nogc nothrow
+{
+    if (!surf.valid || fw <= 0 || fh <= 0 || a == 0)
+        return;
+    if (stdDev <= 0.1f)
+    {
+        fillRoundedRectRaster(surf, fx, fy, fw, fh, radius, r, g, b, a);
+        return;
+    }
+
+    const float pad = ceil(stdDev * 3.0f) + 1.0f;
+    const float rad = clamp(radius, 0.0f, min(fw, fh) * 0.5f);
+    const int x0 = max(surf.clip.x0, cast(int) floor(fx - pad));
+    const int y0 = max(surf.clip.y0, cast(int) floor(fy - pad));
+    const int x1 = min(surf.clip.x1, cast(int) ceil(fx + fw + pad));
+    const int y1 = min(surf.clip.y1, cast(int) ceil(fy + fh + pad));
+    if (x0 >= x1 || y0 >= y1)
+        return;
+
+    const float invSqrt2Sigma = 1.0f / (stdDev * 1.41421356f);
+    const bool roundClip = surf.clip.hasRoundedRect && surf.clip.rRadius > 0.5f;
+
+    foreach (y; y0 .. y1)
+    {
+        const float py = y + 0.5f;
+        ubyte* row = surf.ptr + cast(size_t) y * surf.strideBytes;
+        foreach (x; x0 .. x1)
+        {
+            const float px = x + 0.5f;
+            const float d = roundedRectSdf(px, py, fx, fy, fw, fh, rad);
+            float cov = 0.5f * (1.0f - erfApprox(d * invSqrt2Sigma));
+            if (cov <= 0.002f)
+                continue;
+            if (roundClip)
+            {
+                cov *= clipAlphaAt(surf.clip, px, py);
+                if (cov <= 0.002f)
+                    continue;
+            }
+            const ubyte ea = cast(ubyte)(a * clamp(cov, 0.0f, 1.0f) + 0.5f);
+            if (ea)
+                blendPixelSurface(surf, row + x * 4, r, g, b, ea);
         }
     }
 }
@@ -678,7 +899,13 @@ void strokeCircleRaster(ref PixelSurface surf, float cx, float cy, float radius,
             const float d = fabs(sqrt(d2) - radius);
             if (d < halfT + 0.5f)
             {
-                const float cov = clamp((halfT + 0.5f) - d, 0.0f, 1.0f);
+                float cov = clamp((halfT + 0.5f) - d, 0.0f, 1.0f);
+                if (surf.clip.hasRoundedRect)
+                {
+                    cov *= clipAlphaAt(surf.clip, x + 0.5f, y + 0.5f);
+                    if (cov <= 0.0f)
+                        continue;
+                }
                 const ubyte ea = cast(ubyte)(a * cov + 0.5f);
                 if (ea)
                     blendPixelSurface(surf, row + x * 4, r, g, b, ea);
@@ -728,7 +955,13 @@ void strokeLineRaster(ref PixelSurface surf, float x0, float y0, float x1, float
             const float d2 = qx * qx + qy * qy;
             if (d2 >= maxDist2)
                 continue;
-            const float cov = clamp((halfW + 0.5f) - sqrt(d2), 0.0f, 1.0f);
+            float cov = clamp((halfW + 0.5f) - sqrt(d2), 0.0f, 1.0f);
+            if (surf.clip.hasRoundedRect)
+            {
+                cov *= clipAlphaAt(surf.clip, px, py);
+                if (cov <= 0.0f)
+                    continue;
+            }
             const ubyte ea = cast(ubyte)(a * cov + 0.5f);
             if (ea)
                 blendPixelSurface(surf, row + x * 4, r, g, b, ea);
@@ -925,12 +1158,16 @@ struct RasterPath
                 }
 
                 ubyte* row = surf.ptr + cast(size_t) y * surf.strideBytes;
+                const float py = y + 0.5f;
                 foreach (off; 0 .. bw)
                 {
                     const ubyte cov = rowCov[off];
                     if (cov)
                     {
-                        const ubyte ea = cast(ubyte)((cast(uint) a * cov + 127u) / 255u);
+                        float eff = (cast(uint) a * cov + 127u) / 255.0f;
+                        if (surf.clip.hasRoundedRect)
+                            eff *= clipAlphaAt(surf.clip, x0 + off + 0.5f, py);
+                        const ubyte ea = cast(ubyte)(eff + 0.5f);
                         if (ea)
                             blendPixelSurface(surf, row + (x0 + off) * 4, r, g, b, ea);
                     }
@@ -985,7 +1222,19 @@ struct RasterPath
                         wind += cross[ci].dir;
                     }
                     if (wind != 0)
-                        blendPixelSurface(surf, row + px * 4, r, g, b, a);
+                    {
+                        if (surf.clip.hasRoundedRect)
+                        {
+                            const float ccov = clipAlphaAt(surf.clip, cx, scanY);
+                            const ubyte ea = cast(ubyte)(a * ccov + 0.5f);
+                            if (ea)
+                                blendPixelSurface(surf, row + px * 4, r, g, b, ea);
+                        }
+                        else
+                        {
+                            blendPixelSurface(surf, row + px * 4, r, g, b, a);
+                        }
+                    }
                 }
             }
         }
@@ -1213,7 +1462,7 @@ void blitImageSurface(ref PixelSurface surf, float x, float y, float dstW, float
 
         if (placement.tiled)
         {
-            const bool opaqueRowFast = texOpaque && aQ8 == 255 && !checkCorner;
+            const bool opaqueRowFast = texOpaque && aQ8 == 255 && !checkCorner && !surf.clip.hasRoundedRect;
             if (!placement.mirrorTile)
             {
                 int startRelX = rowX0 - drawX0;
@@ -1313,7 +1562,7 @@ void blitImageSurface(ref PixelSurface surf, float x, float y, float dstW, float
         }
         else
         {
-            if (texOpaque && aQ8 == 255 && !checkCorner)
+            if (texOpaque && aQ8 == 255 && !checkCorner && !surf.clip.hasRoundedRect)
             {
                 import core.stdc.string : memcpy;
                 const uint sx0 = cast(uint)(rowX0 - drawX0);
@@ -1332,6 +1581,15 @@ void blitImageSurface(ref PixelSurface surf, float x, float y, float dstW, float
                             continue;
                         const float cov = clamp(0.5f - d, 0.0f, 1.0f);
                         effQ8 = cast(uint)(effQ8 * cov + 0.5f);
+                        if (effQ8 == 0)
+                            continue;
+                    }
+                    if (surf.clip.hasRoundedRect)
+                    {
+                        const float ccov = clipAlphaAt(surf.clip, px + 0.5f, fpy);
+                        if (ccov <= 0.0f)
+                            continue;
+                        effQ8 = cast(uint)(effQ8 * ccov + 0.5f);
                         if (effQ8 == 0)
                             continue;
                     }
@@ -1470,4 +1728,42 @@ unittest
     blendPixelPremul(linPm.ptr, false, 255, 255, 255, 128);
     assert(linPm[3] >= 127 && linPm[3] <= 129);
     assert(linPm[0] <= linPm[3] && linPm[1] <= linPm[3] && linPm[2] <= linPm[3]);
+
+    // Rounded clip excludes outer corner pixel while keeping interior intact.
+    setRasterVectorSmoothing(VectorSmoothingMode.srgbAA);
+    clearSurface(surf, 10, 10, 12, 255);
+    surf.clip = RasterClip(8, 8, 56, 56, true, 8, 8, 48, 48, 16);
+    fillRectRaster(surf, 0, 0, 64, 64, 240, 80, 60, 255);
+    assert(buf[(8 * 64 + 8) * 4 + 0] == 10, "rounded clip must leave outer corner untouched");
+    assert(buf[(32 * 64 + 32) * 4 + 0] == 240, "rounded clip must fill interior");
+    surf.resetClip();
+
+    // Circular and elliptical radial gradients decay smoothly from center.
+    clearSurface(surf, 0, 0, 0, 255);
+    fillRadialRectRaster(surf, 0, 0, 64, 64, 0, 32, 32, 24, 1.0f,
+        255, 255, 255, 255, 255, 255, 255, 0);
+    assert(buf[(32 * 64 + 32) * 4 + 0] > 240);
+    assert(buf[(32 * 64 + 44) * 4 + 0] > 90 && buf[(32 * 64 + 44) * 4 + 0] < 170);
+    assert(buf[(32 * 64 + 60) * 4 + 0] == 0);
+
+    clearSurface(surf, 0, 0, 0, 255);
+    fillRadialRectRaster(surf, 0, 0, 64, 64, 0, 32, 32, 24, 0.5f,
+        255, 255, 255, 255, 255, 255, 255, 0);
+    assert(buf[(32 * 64 + 44) * 4 + 0] > buf[(44 * 64 + 32) * 4 + 0] + 80);
+
+    // Radial circle fill decays toward outer rim.
+    clearSurface(surf, 0, 0, 0, 255);
+    fillRadialCircleRaster(surf, 32, 32, 20, 32, 32, 20, 1.0f,
+        200, 100, 255, 255, 200, 100, 255, 0);
+    assert(buf[(32 * 64 + 32) * 4 + 2] > 235);
+    assert(buf[(32 * 64 + 50) * 4 + 2] < 60);
+    assert(buf[(32 * 64 + 60) * 4 + 2] == 0);
+
+    // Blurred rounded rect produces soft falloff outside rect boundary.
+    clearSurface(surf, 0, 0, 0, 255);
+    fillBlurredRoundedRectRaster(surf, 20, 20, 24, 24, 6, 4.0f, 255, 255, 255, 200);
+    const ubyte inside = buf[(32 * 64 + 32) * 4 + 0];
+    const ubyte nearEdge = buf[(32 * 64 + 17) * 4 + 0];
+    const ubyte farOut = buf[(32 * 64 + 2) * 4 + 0];
+    assert(inside > nearEdge && nearEdge > 10 && farOut < 5);
 }

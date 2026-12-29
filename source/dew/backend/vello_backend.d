@@ -168,6 +168,27 @@ else
             y1 = cy + dy * span;
         }
 
+        private void emitRadialRect(double x, double y, double w, double h,
+            double cx, double cy, float radius, float scaleY,
+            ColorRgba c1, ColorRgba c2) @trusted
+        {
+            if (fabs(scaleY - 1.0f) > 1e-3f && scaleY > 1e-4f)
+            {
+                const double sy = scaleY;
+                const double localY = cy + (y - cy) / sy;
+                const double localH = h / sy;
+                scene.setTransform(1.0, 0.0, 0.0, sy, 0.0, cy * (1.0 - sy));
+                scene.fillRadialRect(x, localY, w, localH, cx, cy, radius,
+                    c1.r, c1.g, c1.b, c1.a, c2.r, c2.g, c2.b, c2.a);
+                scene.resetTransform();
+            }
+            else
+            {
+                scene.fillRadialRect(x, y, w, h, cx, cy, radius,
+                    c1.r, c1.g, c1.b, c1.a, c2.r, c2.g, c2.b, c2.a);
+            }
+        }
+
         private void recordScene(ref DisplayList list) @trusted
         {
             scene.reset();
@@ -199,7 +220,14 @@ else
                 case DrawOp.FillRect:
                     {
                         const c1 = mapC1(cmd);
-                        if (cmd.hasGradient)
+                        if (cmd.isRadial)
+                        {
+                            const c2 = mapC2(cmd);
+                            emitRadialRect(cmd.x, cmd.y, cmd.w, cmd.h,
+                                cmd.radialCenterX, cmd.radialCenterY,
+                                cmd.radialRadius, cmd.radialScaleY, c1, c2);
+                        }
+                        else if (cmd.hasGradient)
                         {
                             const c2 = mapC2(cmd);
                             double x0, y0, x1, y1;
@@ -241,7 +269,21 @@ else
                 case DrawOp.FillRoundedRect:
                     {
                         const c1 = mapC1(cmd);
-                        if (cmd.hasGradient)
+                        if (cmd.blurStdDev > 0.0f)
+                        {
+                            scene.drawBlurredRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h,
+                                cmd.param, cmd.blurStdDev, c1.r, c1.g, c1.b, c1.a);
+                        }
+                        else if (cmd.isRadial)
+                        {
+                            const c2 = mapC2(cmd);
+                            scene.pushClipRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.param);
+                            emitRadialRect(cmd.x, cmd.y, cmd.w, cmd.h,
+                                cmd.radialCenterX, cmd.radialCenterY,
+                                cmd.radialRadius, cmd.radialScaleY, c1, c2);
+                            scene.popLayer();
+                        }
+                        else if (cmd.hasGradient)
                         {
                             const c2 = mapC2(cmd);
                             double x0, y0, x1, y1;
@@ -259,7 +301,20 @@ else
                 case DrawOp.FillCircle:
                     {
                         const c1 = mapC1(cmd);
-                        scene.fillCircle(cmd.x, cmd.y, cmd.param, c1.r, c1.g, c1.b, c1.a);
+                        if (cmd.isRadial)
+                        {
+                            const c2 = mapC2(cmd);
+                            const double r = cmd.param;
+                            scene.pushClipRoundedRect(cmd.x - r, cmd.y - r, r * 2.0, r * 2.0, r);
+                            emitRadialRect(cmd.x - r, cmd.y - r, r * 2.0, r * 2.0,
+                                cmd.radialCenterX, cmd.radialCenterY,
+                                cmd.radialRadius, cmd.radialScaleY, c1, c2);
+                            scene.popLayer();
+                        }
+                        else
+                        {
+                            scene.fillCircle(cmd.x, cmd.y, cmd.param, c1.r, c1.g, c1.b, c1.a);
+                        }
                     }
                     break;
                 case DrawOp.StrokeCircle:
@@ -296,7 +351,10 @@ else
                     }
                     break;
                 case DrawOp.ClipPush:
-                    scene.pushClipRect(cmd.x, cmd.y, cmd.w, cmd.h);
+                    if (cmd.cornerRadius > 0.0f)
+                        scene.pushClipRoundedRect(cmd.x, cmd.y, cmd.w, cmd.h, cmd.cornerRadius);
+                    else
+                        scene.pushClipRect(cmd.x, cmd.y, cmd.w, cmd.h);
                     break;
                 case DrawOp.ClipPop:
                     scene.popLayer();

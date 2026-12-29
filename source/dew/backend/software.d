@@ -82,7 +82,15 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
             case DrawOp.FillRect:
                 {
                     const c1 = mapC1(cmd);
-                    if (cmd.hasGradient)
+                    if (cmd.isRadial)
+                    {
+                        const c2 = mapC2(cmd);
+                        fillRadialRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, 0,
+                            cmd.radialCenterX, cmd.radialCenterY, cmd.radialRadius, cmd.radialScaleY,
+                            c1.r, c1.g, c1.b, c1.a,
+                            c2.r, c2.g, c2.b, c2.a);
+                    }
+                    else if (cmd.hasGradient)
                     {
                         const c2 = mapC2(cmd);
                         fillRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, 0,
@@ -106,16 +114,43 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
             case DrawOp.FillRoundedRect:
                 {
                     const c1 = mapC1(cmd);
-                    const c2 = cmd.hasGradient ? mapC2(cmd) : cmd.color2;
-                    fillRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
-                        c1.r, c1.g, c1.b, c1.a,
-                        cmd.hasGradient, c2.r, c2.g, c2.b, c2.a, cmd.gradAngleDeg);
+                    if (cmd.blurStdDev > 0.0f)
+                    {
+                        fillBlurredRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
+                            cmd.blurStdDev, c1.r, c1.g, c1.b, c1.a);
+                    }
+                    else if (cmd.isRadial)
+                    {
+                        const c2 = mapC2(cmd);
+                        fillRadialRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
+                            cmd.radialCenterX, cmd.radialCenterY, cmd.radialRadius, cmd.radialScaleY,
+                            c1.r, c1.g, c1.b, c1.a,
+                            c2.r, c2.g, c2.b, c2.a);
+                    }
+                    else
+                    {
+                        const c2 = cmd.hasGradient ? mapC2(cmd) : cmd.color2;
+                        fillRoundedRectRaster(surf, cmd.x, cmd.y, cmd.w, cmd.h, cmd.param,
+                            c1.r, c1.g, c1.b, c1.a,
+                            cmd.hasGradient, c2.r, c2.g, c2.b, c2.a, cmd.gradAngleDeg);
+                    }
                 }
                 break;
             case DrawOp.FillCircle:
                 {
                     const c1 = mapC1(cmd);
-                    fillCircleRaster(surf, cmd.x, cmd.y, cmd.param, c1.r, c1.g, c1.b, c1.a);
+                    if (cmd.isRadial)
+                    {
+                        const c2 = mapC2(cmd);
+                        fillRadialCircleRaster(surf, cmd.x, cmd.y, cmd.param,
+                            cmd.radialCenterX, cmd.radialCenterY, cmd.radialRadius, cmd.radialScaleY,
+                            c1.r, c1.g, c1.b, c1.a,
+                            c2.r, c2.g, c2.b, c2.a);
+                    }
+                    else
+                    {
+                        fillCircleRaster(surf, cmd.x, cmd.y, cmd.param, c1.r, c1.g, c1.b, c1.a);
+                    }
                 }
                 break;
             case DrawOp.StrokeCircle:
@@ -142,7 +177,8 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
                 break;
             case DrawOp.ClipPush:
                 pushClip(cast(int) cmd.x, cast(int) cmd.y,
-                    cast(int)(cmd.x + cmd.w), cast(int)(cmd.y + cmd.h));
+                    cast(int)(cmd.x + cmd.w), cast(int)(cmd.y + cmd.h),
+                    cmd.cornerRadius, cmd.x, cmd.y, cmd.w, cmd.h);
                 break;
             case DrawOp.ClipPop:
                 if (clipDepth > 1)
@@ -217,21 +253,54 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
         return true;
     }
 
-    private void pushClip(int x0, int y0, int x1, int y1) @safe @nogc nothrow
+    private void pushClip(int x0, int y0, int x1, int y1,
+        float radius = 0.0f, float rx = 0, float ry = 0, float rw = 0, float rh = 0) @safe @nogc nothrow
     {
         if (clipDepth >= clipStack.length)
             return;
         if (clipDepth == 0)
         {
+            const bool hasR = radius > 0.5f && rw > 0 && rh > 0;
             clipStack[clipDepth++] = RasterClip(
                 clamp(x0, 0, cast(int) width),
                 clamp(y0, 0, cast(int) height),
                 clamp(x1, 0, cast(int) width),
-                clamp(y1, 0, cast(int) height));
+                clamp(y1, 0, cast(int) height),
+                hasR, rx, ry, rw, rh, hasR ? radius : 0.0f);
             return;
         }
         const p = clipStack[clipDepth - 1];
-        clipStack[clipDepth++] = RasterClip(
-            max(p.x0, x0), max(p.y0, y0), min(p.x1, x1), min(p.y1, y1));
+        const bool hasR = radius > 0.5f && rw > 0 && rh > 0;
+        if (hasR)
+        {
+            clipStack[clipDepth++] = RasterClip(
+                max(p.x0, x0), max(p.y0, y0), min(p.x1, x1), min(p.y1, y1),
+                true, rx, ry, rw, rh, radius);
+        }
+        else
+        {
+            clipStack[clipDepth++] = RasterClip(
+                max(p.x0, x0), max(p.y0, y0), min(p.x1, x1), min(p.y1, y1),
+                p.hasRoundedRect, p.rx, p.ry, p.rw, p.rh, p.rRadius);
+        }
     }
+}
+
+unittest
+{
+    auto backend = new SoftwareBackend(80, 80);
+    DisplayList list;
+    list.clearColor = ColorRgba.rgb(12, 14, 18);
+    list.hasClearColor = true;
+    list.clipPushRounded(10, 10, 60, 60, 18);
+    list.fillRect(0, 0, 80, 80, ColorRgba.rgb(220, 60, 80));
+    list.fillRadialRect(10, 10, 60, 60, 40, 40, 22,
+        ColorRgba.rgba(255, 255, 255, 200), ColorRgba.rgba(255, 255, 255, 0));
+    list.clipPop();
+    list.fillBlurredRoundedRect(20, 20, 40, 40, 8, 5.0f, ColorRgba.rgba(0, 0, 0, 120));
+    backend.present(list, 80, 80);
+    // Outer corner of rounded clip stays at background color.
+    assert(backend.pixels[(10 * 80 + 10) * 4 + 0] == 12);
+    // Center is brightly lit by radial highlight minus soft shadow.
+    assert(backend.pixels[(40 * 80 + 40) * 4 + 0] > 100);
 }
