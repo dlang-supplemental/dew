@@ -51,8 +51,8 @@ version (Windows)
 }
 else
 {
-    bool attachRendererPublisher() { return false; }
-    bool publishRendererFrame(const(ubyte)[] rgba, uint width, uint height, IsolateChrome chrome = IsolateChrome.init)
+    bool attachRendererPublisher() @safe { return false; }
+    bool publishRendererFrame(const(ubyte)[] rgba, uint width, uint height, IsolateChrome chrome = IsolateChrome.init) @safe
     {
         cast(void) rgba;
         cast(void) width;
@@ -60,14 +60,14 @@ else
         cast(void) chrome;
         return false;
     }
-    bool pollRendererInput(out IsolateInput ev)
+    bool pollRendererInput(out IsolateInput ev) @safe
     {
         ev = IsolateInput.init;
         return false;
     }
-    void hideRendererWindow(void* hwnd)
+    void hideRendererWindow(void* hwnd) @safe
     {
         cast(void) hwnd;
     }
-    void closeRendererPublisher() {}
+    void closeRendererPublisher() @safe {}
 }

@@ -4,6 +4,10 @@ See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlan
 
 == 2026-12-31
 
+=== POSIX renderer stubs marked @safe (0.1.31)
+
+* Marked the non-Windows `dew.isolate.renderer` stubs `@safe` so `@safe` callers such as `DuiApp` can publish frames on Linux and macOS.
+
 === POSIX stub for hideRendererWindow (0.1.30)
 
 * Added a no-op `hideRendererWindow` on non-Windows builds so packages that import `dew.isolate.renderer` compile on Linux and macOS.
