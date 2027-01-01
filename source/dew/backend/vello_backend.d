@@ -345,7 +345,9 @@ else
                         else if (cmd.text.length)
                         {
                             auto tw = cmd.text.length * cmd.fontSize * 0.5;
-                            scene.fillRect(cmd.x, cmd.y - cmd.fontSize * 0.8, tw, cmd.fontSize * 0.12,
+                            const barH = cmd.fontSize * 0.12;
+                            const barY = cmd.y - cmd.fontSize * 0.35 - barH * 0.5;
+                            scene.fillRect(cmd.x, barY, tw, barH,
                                 c1.r, c1.g, c1.b, c1.a);
                         }
                     }

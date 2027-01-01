@@ -171,7 +171,12 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
                 {
                     const c1 = mapC1(cmd);
                     auto tw = cmd.text.length * cmd.fontSize * 0.5f;
-                    fillRectRaster(surf, cmd.x, cmd.y - cmd.fontSize, tw, cmd.fontSize * 0.15f,
+                    // `cmd.y` is the baseline. Center the stand-in bar on the optical
+                    // middle of the glyphs (about 0.35em above the baseline), matching
+                    // the baseline formula controls use for vertical centering.
+                    const barH = cmd.fontSize * 0.15f;
+                    const barY = cmd.y - cmd.fontSize * 0.35f - barH * 0.5f;
+                    fillRectRaster(surf, cmd.x, barY, tw, barH,
                         c1.r, c1.g, c1.b, c1.a);
                 }
                 break;
@@ -303,4 +308,20 @@ unittest
     assert(backend.pixels[(10 * 80 + 10) * 4 + 0] == 12);
     // Center is brightly lit by radial highlight minus soft shadow.
     assert(backend.pixels[(40 * 80 + 40) * 4 + 0] > 100);
+}
+
+unittest
+{
+    auto backend = new SoftwareBackend(64, 64);
+    DisplayList list;
+    list.clearColor = ColorRgba.rgb(8, 8, 10);
+    list.hasClearColor = true;
+    // Baseline at y=40, 20px type. The stand-in bar sits on the optical center,
+    // about 7px above the baseline, not at the top of the em square.
+    list.textRun(8, 40, 20, false, "Hi", ColorRgba.rgb(240, 240, 244));
+    backend.present(list, 64, 64);
+    const optical = (33 * 64 + 12) * 4;
+    const emTop = (21 * 64 + 12) * 4;
+    assert(backend.pixels[optical] > 180);
+    assert(backend.pixels[emTop] < 20);
 }

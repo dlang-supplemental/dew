@@ -2,6 +2,12 @@
 
 See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlang-supplemental Docs Hub Changelog].
 
+== 2027-01-01
+
+=== Headless text stand-in alignment (0.1.32)
+
+* The software backend and the Vello missing-font fallback draw a short bar in place of glyphs. That bar is now centered on the optical middle of the text, about 0.35em above the baseline, so it lines up with the labels real font backends paint inside buttons, fields, and rows.
+
 == 2026-12-31
 
 === POSIX renderer stubs marked @safe (0.1.31)
