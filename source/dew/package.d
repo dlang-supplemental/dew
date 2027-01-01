@@ -36,6 +36,7 @@ public import dew.inspect;
 public import dew.probe;
 public import dew.screenshot;
 public import dew.app;
+public import dew.isolate;
 public import dew.markup.ctfe;
 public import dew.adapters;
 public import dew.backend;

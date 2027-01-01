@@ -2,6 +2,13 @@
 
 See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlang-supplemental Docs Hub Changelog].
 
+== 2026-12-31
+
+=== Thin window host and shared last-frame buffer (0.1.29)
+
+* Added `dew.isolate`: a host process can own the HWND, blit the last renderer frame, and keep caption drag/close alive if the renderer hangs or dies.
+* The renderer publishes frames and chrome rectangles through a named mapping and drains host input.
+
 == 2026-12-28
 
 === Rounded clips, radial gradients, and blurred rounded rects (0.1.28)

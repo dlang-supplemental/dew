@@ -1,0 +1,69 @@
+/// Renderer-side attach, frame publish, and host-input drain.
+module dew.isolate.renderer;
+
+import dew.isolate.frame;
+import dew.isolate.launch;
+
+version (Windows)
+{
+    import core.sys.windows.windows;
+
+    private IsolateSharedFrame gRendererFrame;
+    private bool gRendererOpen;
+
+    bool attachRendererPublisher() @trusted
+    {
+        if (!isolateRendererActive())
+            return false;
+        if (gRendererOpen)
+            return true;
+        gRendererOpen = gRendererFrame.open(activeIsolateLaunch().ipcName);
+        return gRendererOpen;
+    }
+
+    bool publishRendererFrame(const(ubyte)[] rgba, uint width, uint height, IsolateChrome chrome = IsolateChrome.init) @trusted
+    {
+        if (!attachRendererPublisher())
+            return false;
+        return gRendererFrame.publish(rgba, width, height, chrome);
+    }
+
+    bool pollRendererInput(out IsolateInput ev) @trusted
+    {
+        if (!attachRendererPublisher())
+            return false;
+        return gRendererFrame.popInput(ev);
+    }
+
+    void hideRendererWindow(HWND hwnd) @trusted
+    {
+        if (hwnd is null || !isolateRendererActive())
+            return;
+        ShowWindow(hwnd, SW_HIDE);
+    }
+
+    void closeRendererPublisher() @trusted
+    {
+        if (gRendererOpen)
+            gRendererFrame.close();
+        gRendererOpen = false;
+    }
+}
+else
+{
+    bool attachRendererPublisher() { return false; }
+    bool publishRendererFrame(const(ubyte)[] rgba, uint width, uint height, IsolateChrome chrome = IsolateChrome.init)
+    {
+        cast(void) rgba;
+        cast(void) width;
+        cast(void) height;
+        cast(void) chrome;
+        return false;
+    }
+    bool pollRendererInput(out IsolateInput ev)
+    {
+        ev = IsolateInput.init;
+        return false;
+    }
+    void closeRendererPublisher() {}
+}
