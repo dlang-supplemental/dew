@@ -740,6 +740,10 @@ private string mapProp(string norm, ParsedVal val) @safe pure
         return ".minWidth(" ~ mapLength(val) ~ ")";
     case "min_height":
         return ".minHeight(" ~ mapLength(val) ~ ")";
+    case "max_width":
+        return ".maxWidth(" ~ mapLength(val) ~ ")";
+    case "max_height":
+        return ".maxHeight(" ~ mapLength(val) ~ ")";
     case "flex_grow":
         return ".flexGrow(" ~ mapScalar(val) ~ ")";
     case "align_items":

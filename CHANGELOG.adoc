@@ -4,6 +4,10 @@ See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlan
 
 == 2027-01-01
 
+=== Node max width and max height (0.1.34)
+
+* A node can cap its laid-out width or height. Stretch and `100%` still shrink on a narrow parent, and a parent with center alignment places the capped child in the leftover space.
+
 === Overlay last child and hidden scrollbars (0.1.33)
 
 * A vertical stack can overlay its last child on the bottom, so a footer can cover content that scrolls underneath. Hit testing prefers that later child.

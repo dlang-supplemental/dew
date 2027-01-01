@@ -258,6 +258,8 @@ private void layoutNode(ref NodeStore store, NodeId id, float x, float y,
         if (!isNaN(mw))
             w = max(w, mw);
     }
+    // Stretch assigns width with forceW; max-width still wins so a 100% child can stop growing.
+    w = clampMaxSize(w, n.maxWidth, availW);
     if (isNaN(h))
         h = measureIntrinsicHeight(store, id, w);
     if (!forceH)
@@ -266,6 +268,7 @@ private void layoutNode(ref NodeStore store, NodeId id, float x, float y,
         if (!isNaN(mh))
             h = max(h, mh);
     }
+    h = clampMaxSize(h, n.maxHeight, availH);
 
     // O(1) subtree short-circuit: when resolved size & scroll offsets are unchanged,
     // shift children if only origin moved and skip full subtree relayout.
@@ -314,6 +317,26 @@ private void layoutNode(ref NodeStore store, NodeId id, float x, float y,
 private float collapsedGap(float prevEndMargin, float nextStartMargin, float stackSpacing) @safe @nogc pure nothrow
 {
     return max(stackSpacing, max(prevEndMargin, nextStartMargin));
+}
+
+/// Apply min/max length caps. `auto` min/max leave `size` unchanged.
+private float clampBoxSize(float size, Length minL, Length maxL, float avail) @safe @nogc nothrow
+{
+    const mn = minL.resolve(avail);
+    if (!isNaN(mn))
+        size = max(size, mn);
+    const mx = maxL.resolve(avail);
+    if (!isNaN(mx))
+        size = min(size, mx);
+    return size;
+}
+
+private float clampMaxSize(float size, Length maxL, float avail) @safe @nogc nothrow
+{
+    const mx = maxL.resolve(avail);
+    if (!isNaN(mx))
+        size = min(size, mx);
+    return size;
 }
 
 private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width) @safe
@@ -379,6 +402,7 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
                     float cw = ch.width.resolve(innerW);
                     if (isNaN(cw))
                         cw = max(0.0f, innerW - ch.marginLeft - ch.marginRight);
+                    cw = clampBoxSize(cw, ch.minWidth, ch.maxWidth, innerW);
                     h = measureIntrinsicHeight(store, c, cw);
                 }
                 const mh = ch.minHeight.resolve(0);
@@ -414,6 +438,7 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
                         || ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container
                         || ch.kind == NodeKind.HStack))
                         cw = max(0.0f, innerW - ch.marginLeft - ch.marginRight);
+                    cw = clampBoxSize(cw, ch.minWidth, ch.maxWidth, innerW);
                     float chh = ch.height.resolve(0);
                     if (isNaN(chh))
                         chh = measureIntrinsicHeight(store, c, cw);
@@ -462,6 +487,7 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
                         else
                             cw = measureMainAuto(store, c, Axis.Horizontal);
                     }
+                    cw = clampBoxSize(cw, ch.minWidth, ch.maxWidth, innerW);
                     chh = measureIntrinsicHeight(store, c, cw);
                 }
                 const mh = ch.minHeight.resolve(0);
@@ -544,6 +570,7 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
                 float crossW = ch.width.resolve(innerW);
                 if (isNaN(crossW))
                     crossW = innerW;
+                crossW = clampBoxSize(crossW, ch.minWidth, ch.maxWidth, innerW);
                 main = measureIntrinsicHeight(store, kids[i], crossW);
             }
             else
@@ -551,6 +578,11 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         }
         if (!isNaN(minMain))
             main = max(main, minMain);
+        const float maxMain = axis == Axis.Horizontal
+            ? ch.maxWidth.resolve(innerW)
+            : ch.maxHeight.resolve(innerH);
+        if (!isNaN(maxMain))
+            main = min(main, maxMain);
         base[i] = main;
         totalFixed += main;
         totalGrow += ch.flexGrow;
@@ -602,6 +634,11 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         float main = base[i];
         if (totalGrow > 0 && ch.flexGrow > 0)
             main += free * (ch.flexGrow / totalGrow);
+        const float grownMax = axis == Axis.Horizontal
+            ? ch.maxWidth.resolve(innerW)
+            : ch.maxHeight.resolve(innerH);
+        if (!isNaN(grownMax))
+            main = min(main, grownMax);
 
         const float crossStartM = axis == Axis.Horizontal ? ch.marginTop : ch.marginLeft;
         const float crossEndM = axis == Axis.Horizontal ? ch.marginBottom : ch.marginRight;
@@ -631,6 +668,11 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
             : ch.minWidth.resolve(crossAvail);
         if (!isNaN(minCross))
             cross = max(cross, minCross);
+        const float maxCross = axis == Axis.Horizontal
+            ? ch.maxHeight.resolve(crossAvail)
+            : ch.maxWidth.resolve(crossAvail);
+        if (!isNaN(maxCross))
+            cross = min(cross, maxCross);
 
         float cx, cy, cw, chh;
         const scrollOffX = p.kind == NodeKind.ScrollView ? -p.scrollX : 0;
@@ -638,17 +680,25 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         if (axis == Axis.Horizontal)
         {
             cx = innerX + cursor + scrollOffX;
-            cy = alignCross(innerY + crossStartM, crossAvail, cross, p.alignItems) + scrollOffY;
             cw = main;
             chh = (p.alignItems == AlignItems.Stretch && isNaN(ch.height.resolve(crossAvail)))
                 ? crossAvail : cross;
+            if (!isNaN(minCross))
+                chh = max(chh, minCross);
+            if (!isNaN(maxCross))
+                chh = min(chh, maxCross);
+            cy = alignCross(innerY + crossStartM, crossAvail, chh, p.alignItems) + scrollOffY;
         }
         else
         {
-            cx = alignCross(innerX + crossStartM, crossAvail, cross, p.alignItems) + scrollOffX;
             cy = innerY + cursor + scrollOffY;
             cw = (p.alignItems == AlignItems.Stretch && isNaN(ch.width.resolve(crossAvail)))
                 ? crossAvail : cross;
+            if (!isNaN(minCross))
+                cw = max(cw, minCross);
+            if (!isNaN(maxCross))
+                cw = min(cw, maxCross);
+            cx = alignCross(innerX + crossStartM, crossAvail, cw, p.alignItems) + scrollOffX;
             chh = main;
             // When a VStack has forced height and a single auto-height stretched child (e.g. equal-height card wrapper),
             // let that child stretch to the VStack's inner height (minus its own vertical margins).
@@ -705,16 +755,19 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
             float crossW = ch.width.resolve(innerW);
             if (isNaN(crossW))
                 crossW = innerW;
+            crossW = clampBoxSize(crossW, ch.minWidth, ch.maxWidth, innerW);
             lastH = measureIntrinsicHeight(store, last, crossW);
         }
         const mh = ch.minHeight.resolve(innerH);
         if (!isNaN(mh))
             lastH = max(lastH, mh);
+        lastH = clampMaxSize(lastH, ch.maxHeight, innerH);
         float cross = ch.width.resolve(innerW);
         if (isNaN(cross))
             cross = p.alignItems == AlignItems.Stretch
                 ? max(0.0f, innerW - ch.marginLeft - ch.marginRight)
                 : measureMainAuto(store, last, Axis.Horizontal);
+        cross = clampBoxSize(cross, ch.minWidth, ch.maxWidth, innerW);
         const cx = alignCross(innerX + ch.marginLeft, max(0.0f, innerW - ch.marginLeft - ch.marginRight),
             cross, p.alignItems);
         const cy = innerY + innerH - lastH - ch.marginBottom;
@@ -816,6 +869,7 @@ private void layoutWrappedRow(ref NodeStore store, NodeId parent, NodeId[] kids,
             || ch.kind == NodeKind.VStack || ch.kind == NodeKind.Container
             || ch.kind == NodeKind.HStack))
             main = max(0.0f, innerW - ch.marginLeft - ch.marginRight);
+        main = clampBoxSize(main, ch.minWidth, ch.maxWidth, innerW);
         float cross = ch.height.resolve(innerH);
         if (isNaN(cross))
             cross = ch.kind == NodeKind.Icon
@@ -951,6 +1005,9 @@ private float measureMainAuto(ref NodeStore store, NodeId id, Axis axis) @safe n
     const float minAuto = axis == Axis.Horizontal ? ch.minWidth.resolve(0) : ch.minHeight.resolve(0);
     if (!isNaN(minAuto))
         res = max(res, minAuto);
+    const float maxAuto = axis == Axis.Horizontal ? ch.maxWidth.resolve(0) : ch.maxHeight.resolve(0);
+    if (!isNaN(maxAuto))
+        res = min(res, maxAuto);
     return res;
 }
 
@@ -1360,4 +1417,34 @@ unittest
     assert(fabs(ui.store[chin.id].y - 160.0f) < 0.5f);
     assert(fabs(ui.store[chin.id].h - 40.0f) < 0.5f);
     assert(ui.store[body.id].y + ui.store[body.id].h > ui.store[chin.id].y + 0.5f);
+}
+
+unittest
+{
+    import dew.dsl;
+    import std.math : fabs;
+
+    UiBuilder ui;
+    beginUi(ui);
+    scope (exit)
+        endUi();
+
+    auto col = VStack(
+        Container().width(Length.percent(100)).maxWidth(640).height(40)
+    ).width(1000).height(80).alignItems(AlignItems.Center);
+    layoutTree(ui.store, col.id, 1000, 80);
+    auto kid = ui.store[col.id].firstChild;
+    assert(kid.valid);
+    assert(fabs(ui.store[kid].w - 640.0f) < 0.5f);
+    assert(fabs(ui.store[kid].x - 180.0f) < 0.5f);
+
+    ui.beginFrame();
+    auto narrow = VStack(
+        Container().width(Length.percent(100)).maxWidth(640).height(40)
+    ).width(400).height(80).alignItems(AlignItems.Center);
+    layoutTree(ui.store, narrow.id, 400, 80);
+    auto nkid = ui.store[narrow.id].firstChild;
+    assert(nkid.valid);
+    assert(fabs(ui.store[nkid].w - 400.0f) < 0.5f);
+    assert(fabs(ui.store[nkid].x) < 0.5f);
 }

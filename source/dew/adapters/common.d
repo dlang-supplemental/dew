@@ -223,6 +223,14 @@ private void applyPropToWidget(ref Widget w, const ref AdapterProp p,
     case "min-height":
         w = w.minHeight(parseLengthSafe(p.value));
         break;
+    case "max_width":
+    case "max-width":
+        w = w.maxWidth(parseLengthSafe(p.value));
+        break;
+    case "max_height":
+    case "max-height":
+        w = w.maxHeight(parseLengthSafe(p.value));
+        break;
     case "flex_grow":
     case "flex-grow":
         w = w.flexGrow(parseFloatSafe(p.value));
@@ -1011,6 +1019,16 @@ void applySingleCssDecl(ref AdapterNode node, string rawProp, string rawVal) @sa
     case "min_height":
     case "minheight":
         node.setProp("min_height", normalizeCssLength(val), false);
+        break;
+    case "max-width":
+    case "max_width":
+    case "maxwidth":
+        node.setProp("max_width", normalizeCssLength(val), false);
+        break;
+    case "max-height":
+    case "max_height":
+    case "maxheight":
+        node.setProp("max_height", normalizeCssLength(val), false);
         break;
     case "flex-grow":
     case "flex_grow":

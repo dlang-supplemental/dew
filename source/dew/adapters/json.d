@@ -112,7 +112,15 @@ private void applyJsonProp(ref AdapterNode node, string key, string val, bool is
     case "minWidth":
     case "min_height":
     case "minHeight":
-        auto normKey = key == "minWidth" ? "min_width" : (key == "minHeight" ? "min_height" : key);
+    case "max_width":
+    case "maxWidth":
+    case "max_height":
+    case "maxHeight":
+        auto normKey = key == "minWidth" ? "min_width"
+            : key == "minHeight" ? "min_height"
+            : key == "maxWidth" ? "max_width"
+            : key == "maxHeight" ? "max_height"
+            : key;
         node.setProp(normKey, normalizeCssLength(val), false);
         break;
     case "background":

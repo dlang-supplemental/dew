@@ -66,6 +66,10 @@ struct Node
     Length height = Length.auto_();
     Length minWidth = Length.auto_();
     Length minHeight = Length.auto_();
+    /// Upper bound on laid-out width. `auto` means no cap.
+    Length maxWidth = Length.auto_();
+    /// Upper bound on laid-out height. `auto` means no cap.
+    Length maxHeight = Length.auto_();
     float spacing = 0;
     float padding = 0;
     /// Optional per-axis padding; negative means inherit `padding`.

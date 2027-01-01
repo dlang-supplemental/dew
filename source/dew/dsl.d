@@ -155,6 +155,30 @@ struct Widget
         return this;
     }
 
+    Widget maxWidth(Length l) @safe @nogc nothrow
+    {
+        n.maxWidth = l;
+        return this;
+    }
+
+    Widget maxWidth(float px) @safe @nogc nothrow
+    {
+        n.maxWidth = Length.px(px);
+        return this;
+    }
+
+    Widget maxHeight(Length l) @safe @nogc nothrow
+    {
+        n.maxHeight = l;
+        return this;
+    }
+
+    Widget maxHeight(float px) @safe @nogc nothrow
+    {
+        n.maxHeight = Length.px(px);
+        return this;
+    }
+
     Widget flexGrow(float g) @safe @nogc nothrow
     {
         n.flexGrow = g;
@@ -199,6 +223,8 @@ struct Widget
         if (s.hasHeight) n.height = s.height;
         if (s.hasMinWidth) n.minWidth = s.minWidth;
         if (s.hasMinHeight) n.minHeight = s.minHeight;
+        if (s.hasMaxWidth) n.maxWidth = s.maxWidth;
+        if (s.hasMaxHeight) n.maxHeight = s.maxHeight;
         if (s.hasPadding) n.padding = s.padding;
         if (s.hasPaddingX) n.paddingX = s.paddingX;
         if (s.hasPaddingY) n.paddingY = s.paddingY;

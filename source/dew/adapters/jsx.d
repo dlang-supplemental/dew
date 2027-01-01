@@ -102,7 +102,8 @@ private AdapterNode convertJsxNode(const ref XmlNode x) @safe pure
             node.setProp("padding", stripUnitForScalar(a.value), false);
             continue;
         }
-        if (a.name == "width" || a.name == "height" || a.name == "minWidth" || a.name == "minHeight")
+        if (a.name == "width" || a.name == "height" || a.name == "minWidth" || a.name == "minHeight"
+            || a.name == "maxWidth" || a.name == "maxHeight")
         {
             applySingleCssDecl(node, a.name, a.value);
             continue;

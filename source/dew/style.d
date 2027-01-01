@@ -26,6 +26,10 @@ struct ResolvedStyle
     Length minWidth;
     bool hasMinHeight;
     Length minHeight;
+    bool hasMaxWidth;
+    Length maxWidth;
+    bool hasMaxHeight;
+    Length maxHeight;
     bool hasPadding;
     float padding = 0;
     bool hasPaddingX;
@@ -73,6 +77,8 @@ struct ResolvedStyle
         if (other.hasHeight) { hasHeight = true; height = other.height; }
         if (other.hasMinWidth) { hasMinWidth = true; minWidth = other.minWidth; }
         if (other.hasMinHeight) { hasMinHeight = true; minHeight = other.minHeight; }
+        if (other.hasMaxWidth) { hasMaxWidth = true; maxWidth = other.maxWidth; }
+        if (other.hasMaxHeight) { hasMaxHeight = true; maxHeight = other.maxHeight; }
         if (other.hasPadding) { hasPadding = true; padding = other.padding; }
         if (other.hasPaddingX) { hasPaddingX = true; paddingX = other.paddingX; }
         if (other.hasPaddingY) { hasPaddingY = true; paddingY = other.paddingY; }
@@ -585,6 +591,14 @@ private bool applyProp(ref ResolvedStyle s, string key, string val) @safe pure
     case "min-height":
         s.hasMinHeight = true;
         s.minHeight = parseLength(val);
+        return true;
+    case "max-width":
+        s.hasMaxWidth = true;
+        s.maxWidth = parseLength(val);
+        return true;
+    case "max-height":
+        s.hasMaxHeight = true;
+        s.maxHeight = parseLength(val);
         return true;
     case "padding":
         s.hasPadding = true;
