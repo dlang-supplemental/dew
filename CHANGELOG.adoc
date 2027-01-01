@@ -4,6 +4,10 @@ See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlan
 
 == 2026-12-31
 
+=== POSIX stub for hideRendererWindow (0.1.30)
+
+* Added a no-op `hideRendererWindow` on non-Windows builds so packages that import `dew.isolate.renderer` compile on Linux and macOS.
+
 === Thin window host and shared last-frame buffer (0.1.29)
 
 * Added `dew.isolate`: a host process can own the HWND, blit the last renderer frame, and keep caption drag/close alive if the renderer hangs or dies.

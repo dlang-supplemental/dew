@@ -65,5 +65,9 @@ else
         ev = IsolateInput.init;
         return false;
     }
+    void hideRendererWindow(void* hwnd)
+    {
+        cast(void) hwnd;
+    }
     void closeRendererPublisher() {}
 }
