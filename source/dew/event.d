@@ -463,11 +463,23 @@ private CursorShape cursorAtPoint(ref NodeStore store, NodeId id, float x, float
     n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
     if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
         return CursorShape.Default;
+    NodeId lastCursorChild;
+    size_t cursorKids;
     for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
     {
-        const cc = cursorAtPoint(store, c, lx, ly);
+        lastCursorChild = c;
+        cursorKids++;
+    }
+    auto walk = lastCursorChild;
+    foreach (_; 0 .. cursorKids)
+    {
+        const cc = cursorAtPoint(store, walk, lx, ly);
         if (cc != CursorShape.Default)
             return cc;
+        NodeId prev;
+        for (auto c = n.firstChild; c.valid && c != walk; c = store[c].nextSibling)
+            prev = c;
+        walk = prev;
     }
     return resolveNodeCursor(n);
 }
@@ -559,7 +571,23 @@ NodeId hitInteractive(ref NodeStore store, NodeId id, float x, float y, PointerE
         && (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h);
     if (!clippedOut)
     {
+        NodeId[128] stackKids;
+        NodeId[] heapKids;
+        size_t kidCount;
         for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+        {
+            if (kidCount < stackKids.length)
+                stackKids[kidCount++] = c;
+            else
+            {
+                if (!heapKids.length)
+                    heapKids = stackKids[].dup;
+                heapKids ~= c;
+                kidCount++;
+            }
+        }
+        auto kids = heapKids.length ? heapKids : stackKids[0 .. kidCount];
+        foreach_reverse (c; kids)
         {
             auto hit = hitInteractive(store, c, lx, ly, ev);
             if (hit.valid)

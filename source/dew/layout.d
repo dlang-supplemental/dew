@@ -361,8 +361,13 @@ private float measureIntrinsicHeight(ref NodeStore store, NodeId id, float width
             float sumH = 0;
             size_t count = 0;
             float prevEndMargin = 0;
+            NodeId lastChild;
+            for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
+                lastChild = c;
             for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
             {
+                if (n.overlayLastChild && c == lastChild && count > 0)
+                    break;
                 ref Node ch = store[c];
                 if (count == 0)
                     sumH += ch.marginTop;
@@ -506,6 +511,9 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         return;
     }
 
+    const bool overlayLast = axis == Axis.Vertical && p.overlayLastChild && count >= 2;
+    const size_t flowCount = overlayLast ? count - 1 : count;
+
     float totalFixed = 0;
     float totalGrow = 0;
     float[128] stackBase;
@@ -514,7 +522,7 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         heapBase.length = count;
     float[] base = heapBase.length ? heapBase : stackBase[0 .. count];
 
-    foreach (i; 0 .. count)
+    foreach (i; 0 .. flowCount)
     {
         ref Node ch = store[kids[i]];
         const float minMain = axis == Axis.Horizontal
@@ -549,7 +557,7 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
     }
 
     float gaps = 0;
-    foreach (i; 0 .. count)
+    foreach (i; 0 .. flowCount)
     {
         ref Node ch = store[kids[i]];
         const float startM = axis == Axis.Horizontal ? ch.marginLeft : ch.marginTop;
@@ -561,7 +569,7 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
             const float prevEndM = axis == Axis.Horizontal ? prev.marginRight : prev.marginBottom;
             gaps += collapsedGap(prevEndM, startM, p.spacing);
         }
-        if (i + 1 == count)
+        if (i + 1 == flowCount)
             gaps += axis == Axis.Horizontal ? ch.marginRight : ch.marginBottom;
     }
     const mainSize = axis == Axis.Horizontal ? innerW : innerH;
@@ -585,10 +593,10 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
             gapExtra = free / count;
     }
 
-    float contentMain = count > 0
+    float contentMain = flowCount > 0
         ? (axis == Axis.Horizontal ? store[kids[0]].marginLeft : store[kids[0]].marginTop)
         : 0;
-    foreach (i; 0 .. count)
+    foreach (i; 0 .. flowCount)
     {
         ref Node ch = store[kids[i]];
         float main = base[i];
@@ -673,7 +681,7 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         // If a child VStack/Container expanded vertically during layout (e.g. wrapped text), use actual laid-out main size!
         const actualMain = axis == Axis.Horizontal ? store[kids[i]].w : store[kids[i]].h;
         float pairGap = 0;
-        if (i + 1 < count)
+        if (i + 1 < flowCount)
         {
             const float endM = axis == Axis.Horizontal ? store[kids[i]].marginRight : store[kids[i]].marginBottom;
             const float nextStartM = axis == Axis.Horizontal ? store[kids[i + 1]].marginLeft : store[kids[i + 1]].marginTop;
@@ -685,6 +693,32 @@ private void layoutChildren(ref NodeStore store, NodeId parent, bool forceH = fa
         }
         cursor += actualMain + pairGap + gapExtra;
         contentMain += actualMain + pairGap;
+    }
+
+    if (overlayLast)
+    {
+        const last = kids[count - 1];
+        ref Node ch = store[last];
+        float lastH = ch.height.resolve(innerH);
+        if (isNaN(lastH))
+        {
+            float crossW = ch.width.resolve(innerW);
+            if (isNaN(crossW))
+                crossW = innerW;
+            lastH = measureIntrinsicHeight(store, last, crossW);
+        }
+        const mh = ch.minHeight.resolve(innerH);
+        if (!isNaN(mh))
+            lastH = max(lastH, mh);
+        float cross = ch.width.resolve(innerW);
+        if (isNaN(cross))
+            cross = p.alignItems == AlignItems.Stretch
+                ? max(0.0f, innerW - ch.marginLeft - ch.marginRight)
+                : measureMainAuto(store, last, Axis.Horizontal);
+        const cx = alignCross(innerX + ch.marginLeft, max(0.0f, innerW - ch.marginLeft - ch.marginRight),
+            cross, p.alignItems);
+        const cy = innerY + innerH - lastH - ch.marginBottom;
+        layoutNode(store, last, cx, cy, cross, lastH, true, true);
     }
 
     // Grow and re-align children for auto-height HStack (covers wrapped text, nested stacks, Stretch/Center/End).
@@ -1306,4 +1340,24 @@ unittest
     // Expected 3 rows: top(4)+24 + gap(6)+24 + gap(6)+24 + bottom(4) = 92
     assert(fabs(ui.store[wrapBar.id].h - 92.0f) < 0.1f);
     assert(ui.store[scroll.id].y + ui.store[scroll.id].h <= ui.store[col3.id].y + ui.store[col3.id].h + 0.1f);
+}
+
+unittest
+{
+    import dew.dsl;
+    import std.math : fabs;
+
+    UiBuilder ui;
+    beginUi(ui);
+    scope (exit)
+        endUi();
+
+    auto body = Container().flexGrow(1).minHeight(0).width(Length.percent(100));
+    auto chin = Container().height(40).width(Length.percent(100));
+    auto col = VStack(body, chin).overlayLastChild(true).width(120).height(200).alignItems(AlignItems.Stretch);
+    layoutTree(ui.store, col.id, 120, 200);
+    assert(fabs(ui.store[body.id].h - 200.0f) < 0.5f);
+    assert(fabs(ui.store[chin.id].y - 160.0f) < 0.5f);
+    assert(fabs(ui.store[chin.id].h - 40.0f) < 0.5f);
+    assert(ui.store[body.id].y + ui.store[body.id].h > ui.store[chin.id].y + 0.5f);
 }

@@ -4,6 +4,11 @@ See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlan
 
 == 2027-01-01
 
+=== Overlay last child and hidden scrollbars (0.1.33)
+
+* A vertical stack can overlay its last child on the bottom, so a footer can cover content that scrolls underneath. Hit testing prefers that later child.
+* A `ScrollView` can hide its painted scrollbar while wheel and middle-click scrolling still work.
+
 === Headless text stand-in alignment (0.1.32)
 
 * The software backend and the Vello missing-font fallback draw a short bar in place of glyphs. That bar is now centered on the optical middle of the text, about 0.35em above the baseline, so it lines up with the labels real font backends paint inside buttons, fields, and rows.

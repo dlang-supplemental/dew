@@ -173,6 +173,10 @@ struct Node
     float imageTileScale = 1.0f;
     /// Enable middle-click autoscroll mode on ScrollView containers.
     bool middleClickScroll = false;
+    /// Hide the painted scrollbar while wheel and middle-click scrolling still work.
+    bool hideScrollbar = false;
+    /// Place the last child over the bottom of a vertical stack instead of below the other children.
+    bool overlayLastChild = false;
 
     /// Optional solid fill / foreground text color override (Canvas / sticky note surfaces).
     bool fillBackground;

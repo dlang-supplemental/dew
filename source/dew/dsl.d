@@ -436,6 +436,20 @@ struct Widget
         return this;
     }
 
+    /// Hide the painted scrollbar. Wheel and middle-click scrolling still work.
+    Widget hideScrollbar(bool enable = true) @safe @nogc nothrow
+    {
+        n.hideScrollbar = enable;
+        return this;
+    }
+
+    /// Overlay the last child on the bottom of a vertical stack.
+    Widget overlayLastChild(bool enable = true) @safe @nogc nothrow
+    {
+        n.overlayLastChild = enable;
+        return this;
+    }
+
     /// Override foreground text color on `Text` / `TextField` nodes (e.g. sticky note contrast ink).
     Widget color(ColorRgba c) @safe @nogc nothrow
     {
