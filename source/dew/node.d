@@ -6,7 +6,8 @@ import dew.units;
 import dew.input;
 
 public import dew.input : ClickHandler, ContextMenuHandler, PointerHandler, KeyHandler, TextInputHandler, WheelHandler,
-    TouchCapability, PointerEvent, TextInputEvent, WheelEvent, CursorShape;
+    HitTestZoneHandler, TouchCapability, PointerEvent, TextInputEvent, WheelEvent, CursorShape;
+public import dew.units : HitTestMode;
 public import dew.display_list : ColorRgba;
 public import dew.color : ColorF, ColorSpace, GamutMapping;
 public import dew.icon : IconGlyph;
@@ -107,6 +108,10 @@ struct Node
     bool hasWideBgColor;
     ColorF wideBgColor;
     HitTestRole hitRole = HitTestRole.client;
+    /// Pointer / wheel / cursor hit policy. Overlays should use `HitTestMode.block`.
+    HitTestMode hitTestMode = HitTestMode.descend;
+    /// Optional custom hit zone. Null uses the laid-out axis-aligned box.
+    HitTestZoneHandler onHitTest;
     /// Optional anchor identifier for deep-linking & UI inspection.
     const(char)[] anchorId;
 

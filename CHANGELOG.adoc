@@ -2,6 +2,14 @@
 
 See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlang-supplemental Docs Hub Changelog].
 
+== 2027-01-02
+
+=== Overlay hit testing blocks layers underneath (0.1.35)
+
+* Overlay surfaces absorb pointer, wheel, cursor, and context-menu hits so empty padding no longer falls through to widgets underneath.
+* `HitTestMode.block` is the default for the last child of an `overlayLastChild` stack. Apps can set `blockHitTest`, `ignoreHitTest`, or a custom `onHitTest` zone.
+* Detail: xref:changelog-details/2027-01-02 - overlay hit testing blocks layers underneath.adoc[Overlay hit testing blocks layers underneath].
+
 == 2027-01-01
 
 === Node max width and max height (0.1.34)

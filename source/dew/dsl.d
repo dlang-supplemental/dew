@@ -351,6 +351,34 @@ struct Widget
         return this;
     }
 
+    /// Set pointer / wheel / cursor hit policy for this node.
+    Widget hitTestMode(HitTestMode mode) @safe @nogc nothrow
+    {
+        n.hitTestMode = mode;
+        return this;
+    }
+
+    /// Absorb hits in this node's box so they do not fall through to layers underneath.
+    Widget blockHitTest(bool enable = true) @safe @nogc nothrow
+    {
+        n.hitTestMode = enable ? HitTestMode.block : HitTestMode.descend;
+        return this;
+    }
+
+    /// Skip this subtree during hit testing.
+    Widget ignoreHitTest(bool enable = true) @safe @nogc nothrow
+    {
+        n.hitTestMode = enable ? HitTestMode.ignore : HitTestMode.descend;
+        return this;
+    }
+
+    /// Replace the default box test with a custom hit zone.
+    Widget onHitTest(HitTestZoneHandler handler) @safe nothrow
+    {
+        n.onHitTest = handler;
+        return this;
+    }
+
     Widget windowDragRegion(bool enable = true) @safe @nogc nothrow
     {
         n.hitRole = enable ? HitTestRole.caption : HitTestRole.client;

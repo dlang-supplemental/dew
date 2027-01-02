@@ -13,7 +13,8 @@ Use **Dew** directly through D code, `dub test`, headless `SoftwareBackend`, and
 
 ## Architecture Quick Reference
 
-- **Retained scene graph:** `dew.node` (`Node`, `NodeStore`, `OverscrollPolicy`)
+- **Retained scene graph:** `dew.node` (`Node`, `NodeStore`, `OverscrollPolicy`, `HitTestMode`)
+- **Hit testing:** overlays use `.blockHitTest()` so empty padding does not fall through. Custom math uses `.onHitTest`. Decorative layers use `.ignoreHitTest`. `overlayLastChild` last child blocks by default.
 - **Pure-D DSL:** `dew.dsl` (`VStack`, `HStack`, `Container`, `ScrollView`, `Text`, `Button`, `TextField`, `CheckBox`, `Icon`, `Canvas`, `MeshView`)
 - **Zero-GC rebuilds:** `ArenaUi` + `App.useArena` (`dew.arena`)
 - **Responsive stylesheets:** `dew.style` (`.dewstyle` KDL-like syntax, CTFE or runtime, `background-opacity`, `background-brightness`, `background-exposure`)

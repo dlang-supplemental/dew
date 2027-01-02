@@ -1,0 +1,12 @@
+= 2027-01-02
+
+:hide-page:
+:navtree-parent: changelog.adoc
+
+== Overlay hit testing blocks layers underneath
+
+Hit testing used to keep walking after an overlay child missed an interactive descendant. Empty padding on a dropdown, footer, or other covering surface then activated the control painted underneath.
+
+A node can now set `HitTestMode.block` so a hit inside its box, or inside a custom `onHitTest` zone, stops at that surface. The last child of an `overlayLastChild` stack uses that block by default. `HitTestMode.ignore` leaves a decorative layer transparent to hits.
+
+Pointer dispatch, wheel delivery, cursor queries, context menus, and rimless window-role tests all honor the same rule. Later children are tested first, then earlier siblings only when the covering child does not absorb the hit.

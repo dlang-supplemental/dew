@@ -97,6 +97,17 @@ enum HitTestRole : ubyte
     maximizeButton,
 }
 
+/// How a node participates in pointer, wheel, cursor, and context-menu hit testing.
+enum HitTestMode : ubyte
+{
+    /// Recurse into children. Capture this node only when it is interactive.
+    descend,
+    /// Descendants may capture. If none do and the point is inside, this node absorbs the hit.
+    block,
+    /// This subtree is invisible to hit testing.
+    ignore,
+}
+
 /// 2D affine transform applied around a node's normalized origin `(originX, originY)` (0..1).
 struct Transform2D
 {

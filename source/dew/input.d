@@ -19,6 +19,9 @@ enum NavDirection : ubyte
 
 alias NavHandler = bool delegate(NavDirection dir) @safe;
 
+/// Custom hit zone in the node's laid-out coordinates after the inverse transform.
+alias HitTestZoneHandler = bool delegate(float x, float y) @safe;
+
 enum PointerKind : ubyte
 {
     Mouse,

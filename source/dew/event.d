@@ -3,7 +3,7 @@ module dew.event;
 
 import dew.node;
 import dew.input;
-import dew.units : HitTestRole, Overflow;
+import dew.units : HitTestMode, HitTestRole, Overflow;
 import std.math : sqrt;
 
 public import dew.input;
@@ -456,12 +456,54 @@ private CursorShape resolveNodeCursor(const ref Node n) @safe @nogc pure nothrow
     return CursorShape.Default;
 }
 
+/// True when this node absorbs hits instead of letting them continue to layers underneath.
+bool nodeBlocksHitDescent(ref NodeStore store, NodeId id) @safe @nogc nothrow
+{
+    if (!id.valid || id.index >= store.length)
+        return false;
+    const mode = store.nodes[id.index].hitTestMode;
+    if (mode == HitTestMode.block)
+        return true;
+    if (mode != HitTestMode.descend)
+        return false;
+    const parent = store.nodes[id.index].parent;
+    if (!parent.valid || parent.index >= store.length)
+        return false;
+    return store.nodes[parent.index].overlayLastChild && store.nodes[parent.index].lastChild == id;
+}
+
+/// True when `(x, y)` is inside this node's box or custom hit zone.
+bool pointInHitZone(ref Node n, float x, float y, float slop = 0) @safe
+{
+    if (n.onHitTest !is null)
+        return n.onHitTest(x, y);
+    return x >= n.x - slop && x < n.x + n.w + slop && y >= n.y - slop && y < n.y + n.h + slop;
+}
+
+/// True when the node itself wants pointer / click / focus input.
+bool nodeWantsPointer(ref const Node n) @safe @nogc nothrow
+{
+    return n.onPointer !is null
+        || n.onClick !is null
+        || n.kind == NodeKind.Button
+        || n.kind == NodeKind.TextField
+        || n.kind == NodeKind.CheckBox
+        || n.kind == NodeKind.Canvas
+        || n.focusable;
+}
+
 private CursorShape cursorAtPoint(ref NodeStore store, NodeId id, float x, float y) @safe
 {
+    if (!id.valid || id.index >= store.length)
+        return CursorShape.Default;
     ref Node n = store[id];
+    if (n.hitTestMode == HitTestMode.ignore)
+        return CursorShape.Default;
     float lx = x, ly = y;
     n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
-    if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
+    const inside = pointInHitZone(n, lx, ly);
+    if (!inside && (n.clipContent || n.overflow == Overflow.clip || n.overflow == Overflow.hidden
+            || n.kind == NodeKind.ScrollView))
         return CursorShape.Default;
     NodeId lastCursorChild;
     size_t cursorKids;
@@ -473,51 +515,103 @@ private CursorShape cursorAtPoint(ref NodeStore store, NodeId id, float x, float
     auto walk = lastCursorChild;
     foreach (_; 0 .. cursorKids)
     {
+        ref Node child = store[walk];
+        float clx = lx, cly = ly;
+        child.transform.inversePoint(clx, cly, child.x, child.y, child.w, child.h);
+        const childInside = child.hitTestMode != HitTestMode.ignore && pointInHitZone(child, clx, cly);
         const cc = cursorAtPoint(store, walk, lx, ly);
         if (cc != CursorShape.Default)
             return cc;
+        if (childInside && nodeBlocksHitDescent(store, walk))
+            return resolveNodeCursor(child);
         NodeId prev;
         for (auto c = n.firstChild; c.valid && c != walk; c = store[c].nextSibling)
             prev = c;
         walk = prev;
     }
-    return resolveNodeCursor(n);
+    return inside ? resolveNodeCursor(n) : CursorShape.Default;
 }
 
 private const(char)[] customCursorAtPoint(ref NodeStore store, NodeId id, float x, float y) @safe
 {
+    if (!id.valid || id.index >= store.length)
+        return null;
     ref Node n = store[id];
+    if (n.hitTestMode == HitTestMode.ignore)
+        return null;
     float lx = x, ly = y;
     n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
-    if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
+    const inside = pointInHitZone(n, lx, ly);
+    if (!inside && (n.clipContent || n.overflow == Overflow.clip || n.overflow == Overflow.hidden
+            || n.kind == NodeKind.ScrollView))
         return null;
+    NodeId lastChild;
+    size_t kidCount;
     for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
     {
-        const cc = customCursorAtPoint(store, c, lx, ly);
+        lastChild = c;
+        kidCount++;
+    }
+    auto walk = lastChild;
+    foreach (_; 0 .. kidCount)
+    {
+        ref Node child = store[walk];
+        float clx = lx, cly = ly;
+        child.transform.inversePoint(clx, cly, child.x, child.y, child.w, child.h);
+        const childInside = child.hitTestMode != HitTestMode.ignore && pointInHitZone(child, clx, cly);
+        const cc = customCursorAtPoint(store, walk, lx, ly);
         if (cc.length)
             return cc;
+        if (childInside && nodeBlocksHitDescent(store, walk))
+            return child.customCursor;
+        NodeId prev;
+        for (auto c = n.firstChild; c.valid && c != walk; c = store[c].nextSibling)
+            prev = c;
+        walk = prev;
     }
-    return n.customCursor;
+    return inside ? n.customCursor : null;
 }
 
 private bool deliverWheel(ref NodeStore store, NodeId id, WheelEvent ev) @safe
 {
+    if (!id.valid || id.index >= store.length)
+        return false;
     ref Node n = store[id];
+    if (n.hitTestMode == HitTestMode.ignore)
+        return false;
     float lx = ev.x, ly = ev.y;
     n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
-    if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
+    if (!pointInHitZone(n, lx, ly))
         return false;
     auto childEv = ev;
     childEv.x = lx;
     childEv.y = ly;
+    NodeId lastChild;
+    size_t kidCount;
     for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
     {
-        if (deliverWheel(store, c, childEv))
+        lastChild = c;
+        kidCount++;
+    }
+    auto walk = lastChild;
+    foreach (_; 0 .. kidCount)
+    {
+        if (deliverWheel(store, walk, childEv))
             return true;
+        ref Node child = store[walk];
+        float clx = lx, cly = ly;
+        child.transform.inversePoint(clx, cly, child.x, child.y, child.w, child.h);
+        if (child.hitTestMode != HitTestMode.ignore && pointInHitZone(child, clx, cly)
+            && nodeBlocksHitDescent(store, walk))
+            return true;
+        NodeId prev;
+        for (auto c = n.firstChild; c.valid && c != walk; c = store[c].nextSibling)
+            prev = c;
+        walk = prev;
     }
     if (n.onWheel !is null && n.onWheel(childEv))
         return true;
-    return false;
+    return nodeBlocksHitDescent(store, id);
 }
 
 private bool deliverContextMenu(ref NodeStore store, NodeId id, float x, float y,
@@ -526,9 +620,11 @@ private bool deliverContextMenu(ref NodeStore store, NodeId id, float x, float y
     if (!id.valid || id.index >= store.length)
         return false;
     ref Node n = store[id];
+    if (n.hitTestMode == HitTestMode.ignore)
+        return false;
     float lx = x, ly = y;
     n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
-    if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
+    if (!pointInHitZone(n, lx, ly))
         return false;
 
     NodeId[128] stackKids;
@@ -551,24 +647,35 @@ private bool deliverContextMenu(ref NodeStore store, NodeId id, float x, float y
     {
         if (deliverContextMenu(store, c, lx, ly, rootX, rootY))
             return true;
+        ref Node child = store[c];
+        float clx = lx, cly = ly;
+        child.transform.inversePoint(clx, cly, child.x, child.y, child.w, child.h);
+        if (child.hitTestMode != HitTestMode.ignore && pointInHitZone(child, clx, cly)
+            && nodeBlocksHitDescent(store, c))
+            return true;
     }
     if (n.onContextMenu !is null)
     {
         n.onContextMenu(rootX, rootY);
         return true;
     }
-    return false;
+    return nodeBlocksHitDescent(store, id);
 }
 
 /// Depth-first hit of the deepest node that wants pointer / click input.
+/// Blocking overlays absorb the hit even when they are not otherwise interactive.
 NodeId hitInteractive(ref NodeStore store, NodeId id, float x, float y, PointerEvent ev) @safe
 {
+    if (!id.valid || id.index >= store.length)
+        return NodeId.init;
     ref Node n = store[id];
+    if (n.hitTestMode == HitTestMode.ignore)
+        return NodeId.init;
     float lx = x, ly = y;
     n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
     const bool clippedOut = ((n.overflow == Overflow.clip || n.overflow == Overflow.hidden || n.clipContent)
             || n.kind == NodeKind.ScrollView)
-        && (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h);
+        && !pointInHitZone(n, lx, ly);
     if (!clippedOut)
     {
         NodeId[128] stackKids;
@@ -592,6 +699,12 @@ NodeId hitInteractive(ref NodeStore store, NodeId id, float x, float y, PointerE
             auto hit = hitInteractive(store, c, lx, ly, ev);
             if (hit.valid)
                 return hit;
+            ref Node child = store[c];
+            float clx = lx, cly = ly;
+            child.transform.inversePoint(clx, cly, child.x, child.y, child.w, child.h);
+            if (child.hitTestMode != HitTestMode.ignore && pointInHitZone(child, clx, cly)
+                && nodeBlocksHitDescent(store, c))
+                return c;
         }
     }
 
@@ -600,17 +713,12 @@ NodeId hitInteractive(ref NodeStore store, NodeId id, float x, float y, PointerE
     if (touchLike && (n.touchCaps & TouchCapability.TouchTarget) != 0)
         slop = defaultTouchSlop;
 
-    if (lx < n.x - slop || lx >= n.x + n.w + slop || ly < n.y - slop || ly >= n.y + n.h + slop)
+    if (!pointInHitZone(n, lx, ly, slop))
         return NodeId.init;
 
-    const interactive = n.onPointer !is null
-        || n.onClick !is null
-        || n.kind == NodeKind.Button
-        || n.kind == NodeKind.TextField
-        || n.kind == NodeKind.CheckBox
-        || n.kind == NodeKind.Canvas
-        || n.focusable;
-    return interactive ? id : NodeId.init;
+    if (nodeWantsPointer(n) || nodeBlocksHitDescent(store, id))
+        return id;
+    return NodeId.init;
 }
 
 /// Hit-test window chrome role under `(x, y)` for rimless window hosts (`WM_NCHITTEST`).
@@ -628,38 +736,50 @@ private HitTestRole hitTestWindowRoleImpl(ref NodeStore store, NodeId id, float 
     if (!id.valid)
         return HitTestRole.client;
     ref Node n = store[id];
+    if (n.hitTestMode == HitTestMode.ignore)
+        return HitTestRole.client;
     float lx = x, ly = y;
     n.transform.inversePoint(lx, ly, n.x, n.y, n.w, n.h);
-    if (lx < n.x || lx >= n.x + n.w || ly < n.y || ly >= n.y + n.h)
+    if (!pointInHitZone(n, lx, ly))
         return HitTestRole.client;
 
     HitTestRole explicitRole = HitTestRole.client;
+    NodeId lastChild;
+    size_t kidCount;
     for (auto c = n.firstChild; c.valid; c = store[c].nextSibling)
     {
-        ref Node cn = store[c];
+        lastChild = c;
+        kidCount++;
+    }
+    auto walk = lastChild;
+    foreach (_; 0 .. kidCount)
+    {
+        ref Node cn = store[walk];
         float clx = lx, cly = ly;
         cn.transform.inversePoint(clx, cly, cn.x, cn.y, cn.w, cn.h);
-        if (clx >= cn.x && clx < cn.x + cn.w && cly >= cn.y && cly < cn.y + cn.h)
+        if (cn.hitTestMode != HitTestMode.ignore && pointInHitZone(cn, clx, cly))
         {
             bool childInteractive;
-            const childRole = hitTestWindowRoleImpl(store, c, lx, ly, childInteractive);
+            const childRole = hitTestWindowRoleImpl(store, walk, lx, ly, childInteractive);
             if (childRole != HitTestRole.client)
                 explicitRole = childRole;
             if (childInteractive)
                 hitInteractiveNode = true;
+            if (nodeBlocksHitDescent(store, walk))
+            {
+                hitInteractiveNode = true;
+                break;
+            }
         }
+        NodeId prev;
+        for (auto c = n.firstChild; c.valid && c != walk; c = store[c].nextSibling)
+            prev = c;
+        walk = prev;
     }
     if (explicitRole != HitTestRole.client)
         return explicitRole;
 
-    const selfInteractive = n.onPointer !is null
-        || n.onClick !is null
-        || n.kind == NodeKind.Button
-        || n.kind == NodeKind.TextField
-        || n.kind == NodeKind.CheckBox
-        || n.kind == NodeKind.Canvas
-        || n.focusable;
-    if (selfInteractive)
+    if (nodeWantsPointer(n) || nodeBlocksHitDescent(store, id))
         hitInteractiveNode = true;
 
     if (hitInteractiveNode)
@@ -948,4 +1068,110 @@ unittest
     assert(router.dispatch(ui.store, root.id, mouseDown(10, 10)));
     assert(router.focused == b1.id);
     assert(!router.focusVisible);
+}
+
+unittest
+{
+    import dew.dsl;
+    import dew.layout : layoutTree;
+    import dew.units : AlignItems;
+
+    UiBuilder ui;
+    beginUi(ui);
+    scope (exit)
+        endUi();
+
+    int underClicks;
+    auto under = Button("Under").width(120).height(80).onClick(() { underClicks++; });
+    auto overlay = Container().width(120).height(40).blockHitTest();
+    auto root = VStack(under, overlay).overlayLastChild(true).width(120).height(80)
+        .alignItems(AlignItems.Stretch);
+    layoutTree(ui.store, root.id, 120, 80);
+
+    const ox = ui.store[overlay.id].x + 8;
+    const oy = ui.store[overlay.id].y + 8;
+    auto hitPad = hitInteractive(ui.store, root.id, ox, oy, mouseDown(ox, oy));
+    assert(hitPad == overlay.id);
+
+    PointerRouter router;
+    assert(router.dispatch(ui.store, root.id, mouseDown(ox, oy)));
+    assert(router.dispatch(ui.store, root.id, mouseUp(ox, oy)));
+    assert(underClicks == 0);
+
+    const ux = ui.store[under.id].x + 8;
+    const uy = ui.store[under.id].y + 8;
+    auto hitUnder = hitInteractive(ui.store, root.id, ux, uy, mouseDown(ux, uy));
+    assert(hitUnder == under.id);
+}
+
+unittest
+{
+    import dew.dsl;
+    import dew.layout : layoutTree;
+    import dew.units : AlignItems;
+
+    UiBuilder ui;
+    beginUi(ui);
+    scope (exit)
+        endUi();
+
+    auto under = Button("Under").width(120).height(80);
+    auto overlay = Container().width(120).height(40);
+    auto root = VStack(under, overlay).overlayLastChild(true).width(120).height(80)
+        .alignItems(AlignItems.Stretch);
+    layoutTree(ui.store, root.id, 120, 80);
+
+    const ox = ui.store[overlay.id].x + 10;
+    const oy = ui.store[overlay.id].y + 10;
+    auto hit = hitInteractive(ui.store, root.id, ox, oy, mouseDown(ox, oy));
+    assert(hit == overlay.id);
+}
+
+unittest
+{
+    import dew.dsl;
+    import dew.layout : layoutTree;
+
+    UiBuilder ui;
+    beginUi(ui);
+    scope (exit)
+        endUi();
+
+    auto under = Button("Under").width(80).height(80);
+    auto overlay = Container().width(80).height(80).blockHitTest()
+        .onHitTest((float x, float y) {
+            const dx = x - 40f;
+            const dy = y - 40f;
+            return dx * dx + dy * dy <= 20f * 20f;
+        });
+    auto root = Container(under, overlay).width(80).height(80);
+    layoutTree(ui.store, root.id, 80, 80);
+
+    auto hitCenter = hitInteractive(ui.store, root.id, 40, 40, mouseDown(40, 40));
+    assert(hitCenter == overlay.id);
+    auto hitCorner = hitInteractive(ui.store, root.id, 4, 4, mouseDown(4, 4));
+    assert(hitCorner == under.id);
+}
+
+unittest
+{
+    import dew.dsl;
+    import dew.layout : layoutTree;
+    import dew.units : AlignItems;
+
+    UiBuilder ui;
+    beginUi(ui);
+    scope (exit)
+        endUi();
+
+    auto under = Button("Under").width(80).height(80);
+    auto overlay = Container().width(80).height(40).ignoreHitTest();
+    auto root = VStack(under, overlay).overlayLastChild(true).width(80).height(80)
+        .alignItems(AlignItems.Stretch);
+    layoutTree(ui.store, root.id, 80, 80);
+
+    const ox = ui.store[overlay.id].x + 8;
+    const oy = ui.store[overlay.id].y + 8;
+    auto hit = hitInteractive(ui.store, root.id, ox, oy, mouseDown(ox, oy));
+    assert(hit == under.id);
 }
