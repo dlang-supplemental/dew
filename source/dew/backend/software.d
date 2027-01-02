@@ -17,6 +17,8 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
 {
     ubyte[] pixels;
     uint width, height;
+    size_t pixelCapacity;
+    private ubyte[] pixelStorage;
     size_t frameCount;
     RgbColorProfile displayProfile = RgbColorProfile.srgb();
     bool osManagesSdrToPanel = false;
@@ -36,7 +38,13 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
     {
         width = w;
         height = h;
-        pixels.length = cast(size_t) w * h * 4;
+        const size_t need = cast(size_t) w * h * 4;
+        if (need > pixelCapacity)
+        {
+            pixelCapacity = need;
+            pixelStorage.length = need;
+        }
+        pixels = pixelStorage[0 .. need];
         pixels[] = 0;
         clipDepth = 0;
         path.begin();
@@ -243,7 +251,9 @@ final class SoftwareBackend : RenderBackend, ScreenshotBackend
 
     override void shutdown() @safe
     {
-        pixels.length = 0;
+        pixels = null;
+        pixelStorage = null;
+        pixelCapacity = 0;
         imageCache.clear();
         imageColorCache.clear();
     }

@@ -44,7 +44,8 @@ else
     {
         private Context ctx;
         private Scene scene;
-        private DisplayList lastList;
+        private ColorRgba lastClear = ColorRgba(30, 30, 36, 255);
+        private bool lastHasClear;
         private uint width, height;
         private bool ready;
         ColorRgba clearColor = ColorRgba(30, 30, 36, 255);
@@ -122,13 +123,10 @@ else
                 return;
             if (w != width || h != height)
                 resize(w, h);
-            lastList.clear();
-            lastList.renderPolicy = list.renderPolicy;
-            lastList.clearColor = list.clearColor;
-            lastList.hasClearColor = list.hasClearColor;
-            lastList.cmds ~= list.cmds;
+            lastClear = list.hasClearColor ? list.clearColor : clearColor;
+            lastHasClear = list.hasClearColor;
 
-            ColorRgba bg = list.hasClearColor ? list.clearColor : clearColor;
+            ColorRgba bg = lastClear;
             recordScene(list);
             ctx.render(scene, bg.r, bg.g, bg.b, bg.a);
         }
@@ -140,8 +138,7 @@ else
             w = width;
             h = height;
             rgba = new ubyte[cast(size_t) w * h * 4];
-            ColorRgba bg = lastList.hasClearColor ? lastList.clearColor : clearColor;
-            recordScene(lastList);
+            ColorRgba bg = lastHasClear ? lastClear : clearColor;
             return ctx.captureRgba(scene, bg.r, bg.g, bg.b, bg.a, rgba);
         }
 
@@ -149,7 +146,6 @@ else
         {
             scene = null;
             ctx = null;
-            lastList.clear();
             ready = false;
         }
 

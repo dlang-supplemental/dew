@@ -4,6 +4,11 @@ See also the link:https://dlang-supplemental.github.io/docs/home/changelog/[dlan
 
 == 2027-01-02
 
+=== Raster fills pack two pixels at a time (0.1.36)
+
+* Opaque solid spans and surface clears write packed pixels. The software backend reuses a grow-only framebuffer across resize. Vello capture reuses the last scene.
+* Detail: xref:changelog-details/2027-01-02 - raster fills pack two pixels at a time.adoc[Raster fills pack two pixels at a time].
+
 === Overlay hit testing blocks layers underneath (0.1.35)
 
 * Overlay surfaces absorb pointer, wheel, cursor, and context-menu hits so empty padding no longer falls through to widgets underneath.

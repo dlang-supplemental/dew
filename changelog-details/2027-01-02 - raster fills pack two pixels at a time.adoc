@@ -1,0 +1,8 @@
+= 2027-01-02
+
+:hide-page:
+:navtree-parent: changelog.adoc
+
+== Raster fills pack two pixels at a time
+
+Opaque solid spans and full-surface clears now write packed 32-bit pixels, two at a time when the row is aligned. The software backend keeps a grow-only pixel store so a shrink-then-grow resize reuses the same buffer. Vello screenshot capture reuses the last recorded scene instead of copying the previous display list every frame.

@@ -306,7 +306,16 @@ void fillSolidSpan(ref PixelSurface surf, int y, int x0, int x1, ubyte r, ubyte 
             | (cast(uint) c2 << 16)
             | (0xFFu << 24);
         uint* p32 = cast(uint*) row;
-        foreach (x; lx0 .. lx1)
+        int x = lx0;
+        if (((cast(size_t)(p32 + x) & 7) != 0) && x < lx1)
+        {
+            p32[x] = packed;
+            x++;
+        }
+        const ulong packed2 = cast(ulong) packed | (cast(ulong) packed << 32);
+        for (; x + 1 < lx1; x += 2)
+            *cast(ulong*)(p32 + x) = packed2;
+        if (x < lx1)
             p32[x] = packed;
         return;
     }
@@ -405,10 +414,19 @@ void clearSurface(ref PixelSurface surf, ubyte r, ubyte g, ubyte b, ubyte a = 25
     const ubyte c1 = pg;
     const ubyte c2 = surf.isBgra ? pr : pb;
     const uint packed = cast(uint) c0 | (cast(uint) c1 << 8) | (cast(uint) c2 << 16) | (cast(uint) a << 24);
+    const ulong packed2 = cast(ulong) packed | (cast(ulong) packed << 32);
     foreach (y; 0 .. surf.height)
     {
         uint* p32 = cast(uint*)(surf.ptr + cast(size_t) y * surf.strideBytes);
-        foreach (x; 0 .. surf.width)
+        uint x = 0;
+        if ((cast(size_t) p32 & 7) != 0 && surf.width)
+        {
+            p32[0] = packed;
+            x = 1;
+        }
+        for (; x + 1 < surf.width; x += 2)
+            *cast(ulong*)(p32 + x) = packed2;
+        if (x < surf.width)
             p32[x] = packed;
     }
 }
